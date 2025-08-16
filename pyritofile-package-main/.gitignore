@@ -1,7 +1,0 @@
-_gui_notes/*
-.venv/*
-dist/*
-build/*
-pyritofile.egg-info/*
-*/__pycache__/*
-testing.py
