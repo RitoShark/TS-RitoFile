@@ -20,13 +20,24 @@ export class PyritoFileError extends Error {
  * Error thrown when a file has an incorrect signature/magic number
  */
 export class WrongFileSignatureError extends PyritoFileError {
-  public readonly expected: number;
-  public readonly actual: number;
+  public readonly expected: string | number;
+  public readonly actual: string | number;
 
-  constructor(expected: number, actual: number) {
-    const expectedHex = expected.toString(16).toUpperCase().padStart(8, '0');
-    const actualHex = actual.toString(16).toUpperCase().padStart(8, '0');
-    const message = `Wrong file signature: expected 0x${expectedHex}, got 0x${actualHex}`;
+  constructor(expected: string | number, actual: string | number) {
+    let message: string;
+    
+    if (typeof expected === 'string' && typeof actual === 'string') {
+      message = `Wrong file signature: expected '${expected}', got '${actual}'`;
+    } else if (typeof expected === 'number' && typeof actual === 'number') {
+      const expectedHex = expected.toString(16).toUpperCase().padStart(8, '0');
+      const actualHex = actual.toString(16).toUpperCase().padStart(8, '0');
+      message = `Wrong file signature: expected 0x${expectedHex}, got 0x${actualHex}`;
+    } else {
+      // Mixed types - convert to string representation
+      const expectedStr = typeof expected === 'string' ? `'${expected}'` : `0x${expected.toString(16).toUpperCase().padStart(8, '0')}`;
+      const actualStr = typeof actual === 'string' ? `'${actual}'` : `0x${actual.toString(16).toUpperCase().padStart(8, '0')}`;
+      message = `Wrong file signature: expected ${expectedStr}, got ${actualStr}`;
+    }
     
     super(message, 'WRONG_FILE_SIGNATURE');
     this.name = 'WrongFileSignatureError';

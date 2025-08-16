@@ -9,7 +9,6 @@ export * from './structs';
 export * from './hash';
 export * from './errors';
 export * from './formats';
-export * from './types/common';
 
 // Import classes for convenience functions
 import { SKL } from './formats/skl';
@@ -46,11 +45,9 @@ export function readSkl(path: string | ArrayBuffer, raw?: ArrayBuffer): SKL {
  * Write an SKL file
  * @param path File path
  * @param skl SKL instance to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeSkl(path: string, skl: SKL, raw?: boolean): ArrayBuffer | void {
-  return skl.write(path, raw);
+export function writeSkl(path: string, skl: SKL): void {
+  skl.write(path);
 }
 
 /**
@@ -73,11 +70,9 @@ export function readSkn(path: string | ArrayBuffer, raw?: ArrayBuffer): SKN {
  * Write an SKN file
  * @param path File path
  * @param skn SKN instance to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeSkn(path: string, skn: SKN, raw?: boolean): ArrayBuffer | void {
-  return skn.write(path, raw);
+export function writeSkn(path: string, skn: SKN): void {
+  skn.write(path);
 }
 
 /**
@@ -100,11 +95,9 @@ export function readSco(path: string | ArrayBuffer, raw?: ArrayBuffer): SO {
  * Write an SCO file
  * @param path File path
  * @param so SO instance to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeSco(path: string, so: SO, raw?: boolean): ArrayBuffer | void {
-  return so.writeSCO(path, raw);
+export function writeSco(path: string, so: SO): void {
+  so.writeSCO(path);
 }
 
 /**
@@ -127,11 +120,9 @@ export function readScb(path: string | ArrayBuffer, raw?: ArrayBuffer): SO {
  * Write an SCB file
  * @param path File path
  * @param so SO instance to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeScb(path: string, so: SO, raw?: boolean): ArrayBuffer | void {
-  return so.writeSCB(path, raw);
+export function writeScb(path: string, so: SO): void {
+  so.writeSCB(path);
 }
 
 /**
@@ -154,11 +145,9 @@ export function readAnm(path: string | ArrayBuffer, raw?: ArrayBuffer): ANM {
  * Write an ANM file
  * @param path File path
  * @param anm ANM instance to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeAnm(path: string, anm: ANM, raw?: boolean): ArrayBuffer | void {
-  return anm.write(path, raw);
+export function writeAnm(path: string, anm: ANM): void {
+  anm.write(path);
 }
 
 /**
@@ -182,11 +171,9 @@ export function readMapgeo(path: string | ArrayBuffer, raw?: ArrayBuffer): MAPGE
  * @param path File path
  * @param mg MAPGEO instance to write
  * @param version Version to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeMapgeo(path: string, mg: MAPGEO, version: number, raw?: boolean): ArrayBuffer | void {
-  return mg.write(path, version, raw);
+export function writeMapgeo(path: string, mg: MAPGEO, version: number): void {
+  mg.write(path, version);
 }
 
 /**
@@ -209,11 +196,9 @@ export function readBin(path: string | ArrayBuffer, raw?: ArrayBuffer): BIN {
  * Write a BIN file
  * @param path File path
  * @param bin BIN instance to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeBin(path: string, bin: BIN, raw?: boolean): ArrayBuffer | void {
-  return bin.write(path, raw);
+export function writeBin(path: string, bin: BIN): void {
+  bin.write(path);
 }
 
 /**
@@ -237,11 +222,9 @@ export function readBnk(path: string | ArrayBuffer, raw?: ArrayBuffer): BNK {
  * @param path File path
  * @param bnk BNK instance to write
  * @param wemDatas WEM data array
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeBnk(path: string, bnk: BNK, wemDatas: ArrayBuffer[], raw?: boolean): ArrayBuffer | void {
-  return bnk.write(path, wemDatas, raw);
+export function writeBnk(path: string, bnk: BNK, wemDatas: ArrayBuffer[] | Uint8Array[]): void {
+  bnk.write(path, wemDatas);
 }
 
 /**
@@ -265,11 +248,9 @@ export function readWpk(path: string | ArrayBuffer, raw?: ArrayBuffer): WPK {
  * @param path File path
  * @param wpk WPK instance to write
  * @param wemDatas WEM data array
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeWpk(path: string, wpk: WPK, wemDatas: ArrayBuffer[], raw?: boolean): ArrayBuffer | void {
-  return wpk.write(path, wemDatas, raw);
+export function writeWpk(path: string, wpk: WPK, wemDatas: ArrayBuffer[] | Uint8Array[]): void {
+  wpk.write(path, wemDatas);
 }
 
 /**
@@ -308,11 +289,9 @@ export function readWad(path: string | ArrayBuffer, raw?: ArrayBuffer): WAD {
  * Write a WAD file
  * @param path File path
  * @param wad WAD instance to write
- * @param raw Whether to return raw data
- * @returns ArrayBuffer if raw is true, void otherwise
  */
-export function writeWad(path: string, wad: WAD, raw?: boolean): ArrayBuffer | void {
-  return wad.write(path, raw);
+export function writeWad(path: string, wad: WAD): void {
+  wad.write(path);
 }
 
 /**
@@ -353,15 +332,16 @@ export class PRFEncoder {
       return obj;
     }
 
-    // Handle objects with toJSON method
+    // Handle objects with __json__ method (Python equivalent of toJSON)
     if (typeof obj === 'object' && typeof obj.toJSON === 'function') {
       return PRFEncoder.encode(obj.toJSON());
     }
 
-    // Handle ArrayBuffer and typed arrays as hex strings
+    // Handle ArrayBuffer and typed arrays as hex strings with spaces and uppercase
+    // Matches Python bytes.hex(' ').upper() behavior
     if (obj instanceof ArrayBuffer) {
       const uint8Array = new Uint8Array(obj);
-      return Array.from(uint8Array, byte => byte.toString(16).padStart(2, '0')).join('');
+      return Array.from(uint8Array, byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ');
     }
 
     if (obj instanceof Uint8Array || obj instanceof Int8Array ||
@@ -369,7 +349,7 @@ export class PRFEncoder {
         obj instanceof Uint32Array || obj instanceof Int32Array ||
         obj instanceof Float32Array || obj instanceof Float64Array) {
       const uint8Array = new Uint8Array(obj.buffer, obj.byteOffset, obj.byteLength);
-      return Array.from(uint8Array, byte => byte.toString(16).padStart(2, '0')).join('');
+      return Array.from(uint8Array, byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ');
     }
 
     // Handle arrays
@@ -398,12 +378,20 @@ export class PRFEncoder {
  * @param obj Object to serialize
  */
 export function writeJson(path: string, obj: SupportedFileType): void {
+  const supportedTypes = [SKL, SKN, SO, ANM, MAPGEO, BIN, BNK, WPK, TEX, WAD];
+  
+  // Check if the object is one of the supported types
+  const isSupported = supportedTypes.some(type => obj instanceof type);
+  if (!isSupported) {
+    return; // Python version silently returns if type not supported
+  }
+
   // Check if we're in Node.js environment
   if (typeof require !== 'undefined' && typeof process !== 'undefined') {
     try {
       const fs = require('fs');
       const jsonData = PRFEncoder.encode(obj);
-      const jsonString = JSON.stringify(jsonData, null, 2);
+      const jsonString = JSON.stringify(jsonData, null, 4); // Python uses indent=4
       fs.writeFileSync(path, jsonString, 'utf8');
     } catch (error) {
       throw new Error(`Failed to write JSON file: ${error}`);
@@ -417,19 +405,21 @@ export function writeJson(path: string, obj: SupportedFileType): void {
  * Convert an object to JSON string
  * Matches Python to_json function behavior
  * @param obj Object to serialize
- * @returns JSON string
+ * @returns JSON string or undefined if type not supported
  */
-export function toJson(obj: SupportedFileType): string {
-  const supportedTypes = [SKL, SKN, SO, ANM, MAPGEO, BIN, BNK, WPK, TEX, WAD, RST];
+export function toJson(obj: SupportedFileType): string | undefined {
+  const supportedTypes = [SKL, SKN, SO, ANM, MAPGEO, BIN, BNK, WPK, TEX, WAD];
   
   // Check if the object is one of the supported types
-  const isSupported = supportedTypes.some(type => obj instanceof type);
-  if (!isSupported) {
-    throw new Error('Object type not supported for JSON serialization');
+  for (const type of supportedTypes) {
+    if (obj instanceof type) {
+      const jsonData = PRFEncoder.encode(obj);
+      return JSON.stringify(jsonData, null, 4); // Python uses indent=4
+    }
   }
-
-  const jsonData = PRFEncoder.encode(obj);
-  return JSON.stringify(jsonData, null, 2);
+  
+  // Python version returns None (undefined) if type not supported
+  return undefined;
 }
 
 /**
@@ -440,5 +430,5 @@ export function toJson(obj: SupportedFileType): string {
  */
 export function objectToJson(obj: any): string {
   const jsonData = PRFEncoder.encode(obj);
-  return JSON.stringify(jsonData, null, 2);
+  return JSON.stringify(jsonData, null, 4);
 }

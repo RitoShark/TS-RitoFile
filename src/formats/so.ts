@@ -77,16 +77,21 @@ export class SO {
   /**
    * Read SCO file format (text-based)
    * @param path - File path (unused when raw is provided)
-   * @param raw - Raw string data to parse
+   * @param raw - Raw string data or ArrayBuffer to parse
    */
-  readSCO(path?: string, raw?: string): void {
+  readSCO(path?: string, raw?: string | ArrayBuffer): void {
     if (!raw && !path) {
       throw new Error('Either path or raw data must be provided');
     }
 
     let content: string;
     if (raw) {
-      content = raw;
+      if (typeof raw === 'string') {
+        content = raw;
+      } else {
+        // Convert ArrayBuffer to string (assuming UTF-8 encoding)
+        content = new TextDecoder('utf-8').decode(raw);
+      }
     } else {
       // In a real implementation, you would read from file system
       // For now, we'll assume raw data is always provided in tests
@@ -172,10 +177,10 @@ export class SO {
   /**
    * Write SCO file format (text-based)
    * @param path - File path (unused when raw is true)
-   * @param raw - If true, return string data instead of writing to file
-   * @returns String data if raw is true, undefined otherwise
+   * @param raw - If true, return ArrayBuffer data instead of writing to file
+   * @returns ArrayBuffer if raw is true, undefined otherwise
    */
-  writeSCO(path?: string, raw?: boolean): string | void {
+  writeSCO(path?: string, raw?: boolean): ArrayBuffer | void {
     let output = '';
     
     output += '[ObjectBegin]\n';
@@ -210,7 +215,8 @@ export class SO {
     output += '[ObjectEnd]';
     
     if (raw) {
-      return output;
+      // Convert string to ArrayBuffer
+      return new TextEncoder().encode(output).buffer;
     }
     
     // In a real implementation, you would write to file system

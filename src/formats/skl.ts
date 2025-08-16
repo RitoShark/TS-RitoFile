@@ -252,9 +252,19 @@ export class SKL {
       // Convert old matrix to local translation, ibind rotation
       for (let jointId = 0; jointId < this.joints.length; jointId++) {
         const joint = this.joints[jointId]!;
-        const local = joint.parent === -1 
-          ? oldMatrices[jointId]! 
-          : oldMatrices[jointId]!.multiply(oldMatrices[joint.parent]!.inverse());
+        let local: Matrix4;
+        
+        if (joint.parent === -1 || joint.parent === undefined) {
+          local = oldMatrices[jointId]!;
+        } else {
+          const parentMatrix = oldMatrices[joint.parent];
+          if (parentMatrix) {
+            local = oldMatrices[jointId]!.multiply(parentMatrix.inverse());
+          } else {
+            // Fallback if parent matrix doesn't exist
+            local = oldMatrices[jointId]!;
+          }
+        }
         
         [joint.localTranslate, joint.localRotate, joint.localScale] = local.decompose();
         

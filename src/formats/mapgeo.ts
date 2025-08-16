@@ -740,15 +740,16 @@ export class MAPGEO {
       // Process vertex data
       for (let i = 0; i < model.vertexBufferIds.length; i++) {
         const vertexBufferId = model.vertexBufferIds[i];
-        const vertexDescription = this.vertexDescriptions[vertexDescriptionId + i];
+        const vertexDescription: MAPGEOVertexDescription = this.vertexDescriptions[vertexDescriptionId + i];
         const unpackedVb = unpackedVertexBuffers[vertexBufferId];
         
         let currentIndex = 0;
         for (let v = 0; v < vertexCount; v++) {
           const vertex = model.vertices[v];
           for (const element of vertexDescription.elements!) {
-            const formatInfo = MAPGEOHelper.MGVertexFormatToPyValues[element.format!];
-            const elementName = MAPGEOVertexElementName[element.name!];
+            const typedElement = element as MAPGEOVertexElement;
+            const formatInfo = MAPGEOHelper.MGVertexFormatToPyValues[typedElement.format!];
+            const elementName = MAPGEOVertexElementName[typedElement.name!];
             
             switch (formatInfo.unpackedItemSize) {
               case 1:
@@ -975,10 +976,11 @@ export class MAPGEO {
   /**
    * Writes MAPGEO data to a file or returns raw buffer
    * @param path - File path (ignored if raw is true)
+   * @param version - Version to write
    * @param raw - Whether to return raw buffer instead of writing to file
    * @returns ArrayBuffer if raw is true, void otherwise
    */
-  write(path: string, raw?: boolean): ArrayBuffer | void {
+  write(path: string, version: number, raw?: boolean): ArrayBuffer | void {
     // Implementation would be complex and is not shown in the Python truncated version
     // This would require implementing the full write logic based on the read logic
     throw new Error('MAPGEO write functionality not yet implemented');

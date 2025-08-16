@@ -34,7 +34,7 @@ export class BNKHelper {
 
     if (hasPos && has3d) {
       if (bkhdVersion <= 89) {
-        hasAutomation = (bs.readU8() as number & 3) !== 1;
+        hasAutomation = ((bs.readU8() as number) & 3) !== 1;
         bs.skip(8);
       } else {
         hasAutomation = !!((posBits >> 5) & 3);
@@ -147,7 +147,7 @@ export class BNKObjectData {
   toJSON(): Record<string, any> {
     const result: Record<string, any> = {};
     for (const key in this) {
-      if (this.hasOwnProperty(key)) {
+      if (Object.prototype.hasOwnProperty.call(this, key)) {
         result[key] = this[key];
       }
     }
@@ -217,7 +217,7 @@ export class BNKSectionData {
   toJSON(): Record<string, any> {
     const result: Record<string, any> = {};
     for (const key in this) {
-      if (this.hasOwnProperty(key)) {
+      if (Object.prototype.hasOwnProperty.call(this, key)) {
         result[key] = this[key];
       }
     }
@@ -459,7 +459,7 @@ export class BNK {
    * @param raw - Whether to return raw buffer instead of writing to file
    * @returns ArrayBuffer if raw is true, void otherwise
    */
-  write(path: string, wemDatas: Uint8Array[], raw?: boolean): ArrayBuffer | void {
+  write(path: string, wemDatas: ArrayBuffer[] | Uint8Array[], raw?: boolean): ArrayBuffer | void {
     const bs = new BinStream(undefined, true);
 
     // Write BKHD
@@ -481,7 +481,7 @@ export class BNK {
     for (let i = 0; i < this.didx!.wems.length; i++) {
       const wem = this.didx!.wems[i];
       wemDataOffsets.push(bs.tell() + 4);
-      wem.size = wemDatas[i].length;
+      wem.size = wemDatas[i] instanceof ArrayBuffer ? (wemDatas[i] as ArrayBuffer).byteLength : (wemDatas[i] as Uint8Array).length;
       bs.writeU32(wem.id!, 0, wem.size);
     }
 
@@ -498,7 +498,8 @@ export class BNK {
       bs.seek(wemDataOffsets[i]);
       bs.writeU32(dataOffset - startOffset);
       bs.seek(currentPos);
-      bs.writeU8(...Array.from(wemDatas[i]));
+      const wemData = wemDatas[i] instanceof ArrayBuffer ? new Uint8Array(wemDatas[i] as ArrayBuffer) : wemDatas[i] as Uint8Array;
+      bs.writeU8(...Array.from(wemData));
     }
 
     if (raw) {

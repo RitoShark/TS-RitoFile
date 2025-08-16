@@ -40,6 +40,84 @@ export class Vector {
     return Array.from(this);
   }
 
+  // Safe mathematical operations that handle undefined values
+  add(other: Vector): Vector {
+    const result = new Vector(
+      this.x + other.x,
+      this.y + other.y,
+      (this.z ?? 0) + (other.z ?? 0)
+    );
+    
+    if (this.w !== undefined || other.w !== undefined) {
+      result.w = (this.w ?? 0) + (other.w ?? 0);
+    }
+    
+    return result;
+  }
+
+  subtract(other: Vector): Vector {
+    const result = new Vector(
+      this.x - other.x,
+      this.y - other.y,
+      (this.z ?? 0) - (other.z ?? 0)
+    );
+    
+    if (this.w !== undefined || other.w !== undefined) {
+      result.w = (this.w ?? 0) - (other.w ?? 0);
+    }
+    
+    return result;
+  }
+
+  multiply(scalar: number): Vector {
+    const result = new Vector(
+      this.x * scalar,
+      this.y * scalar,
+      (this.z ?? 0) * scalar
+    );
+    
+    if (this.w !== undefined) {
+      result.w = this.w * scalar;
+    }
+    
+    return result;
+  }
+
+  length(): number {
+    return Math.sqrt(
+      this.x * this.x + 
+      this.y * this.y + 
+      (this.z ?? 0) * (this.z ?? 0) + 
+      (this.w ?? 0) * (this.w ?? 0)
+    );
+  }
+
+  normalize(): Vector {
+    const len = this.length();
+    if (len === 0) {
+      return new Vector(0, 0, 0);
+    }
+    
+    const result = new Vector(
+      this.x / len,
+      this.y / len,
+      (this.z ?? 0) / len
+    );
+    
+    if (this.w !== undefined) {
+      result.w = this.w / len;
+    }
+    
+    return result;
+  }
+
+  dot(other: Vector): number {
+    return this.x * other.x + 
+           this.y * other.y + 
+           (this.z ?? 0) * (other.z ?? 0) + 
+           (this.w ?? 0) * (other.w ?? 0);
+  }
+
   static lerp(vec1: Vector, vec2: Vector, weight: number): Vector {
     if (weight < 0.005) {
       return vec1;
@@ -50,12 +128,21 @@ export class Vector {
     
     const z1 = vec1.z ?? 0;
     const z2 = vec2.z ?? 0;
+    const w1 = vec1.w ?? 0;
+    const w2 = vec2.w ?? 0;
     
-    return new Vector(
+    const result = new Vector(
       vec1.x + (vec2.x - vec1.x) * weight,
       vec1.y + (vec2.y - vec1.y) * weight,
       z1 + (z2 - z1) * weight
     );
+    
+    // Only set w if either vector has a w component
+    if (vec1.w !== undefined || vec2.w !== undefined) {
+      result.w = w1 + (w2 - w1) * weight;
+    }
+    
+    return result;
   }
 }
 
@@ -80,11 +167,29 @@ export class Quaternion {
   }
 
   multiply(other: number): Quaternion {
-    this.x *= other;
-    this.y *= other;
-    this.z *= other;
-    this.w *= other;
+    // Ensure we don't multiply by NaN or undefined
+    const multiplier = isNaN(other) ? 1.0 : other;
+    this.x *= multiplier;
+    this.y *= multiplier;
+    this.z *= multiplier;
+    this.w *= multiplier;
     return this;
+  }
+
+  // Safe normalization that handles zero-length quaternions
+  normalize(): Quaternion {
+    const length = Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w);
+    if (length === 0) {
+      // Return identity quaternion for zero-length quaternion
+      return new Quaternion(0, 0, 0, 1);
+    }
+    
+    return new Quaternion(
+      this.x / length,
+      this.y / length,
+      this.z / length,
+      this.w / length
+    );
   }
 
   toString(): string {
@@ -151,6 +256,10 @@ export class Matrix4 {
       this.b = this.c = this.d = this.e = this.g = this.h = 
       this.i = this.j = this.l = this.m = this.n = this.o = 0.0;
     }
+  }
+
+  static identity(): Matrix4 {
+    return new Matrix4();
   }
 
   getItem(index: number): number {
@@ -232,7 +341,8 @@ export class Matrix4 {
     );
 
     const inv = new Matrix4();
-    if (Math.abs(d) >= 0.001) {
+    // Check for non-zero determinant and ensure it's not NaN
+    if (Math.abs(d) >= 0.001 && !isNaN(d)) {
       const invD = 1.0 / d;
 
       inv.a = invD * (this.f * (this.k * this.p - this.o * this.l) + this.j * (this.o * this.h - this.g * this.p) + this.n * (this.g * this.l - this.k * this.h));
@@ -270,10 +380,15 @@ export class Matrix4 {
       this.p * Math.sqrt(this.i ** 2 + this.j ** 2 + this.k ** 2)
     );
 
+    // Ensure scale values are never zero or undefined to prevent division by zero
+    const safeScaleX = scale.x || 1.0;
+    const safeScaleY = scale.y || 1.0;
+    const safeScaleZ = (scale.z ?? 1.0) || 1.0;
+
     const rMat = new Matrix4(
-      this.a / scale.x, this.b / scale.y, this.c / scale.z, 0,
-      this.e / scale.x, this.f / scale.y, this.g / scale.z, 0,
-      this.i / scale.x, this.j / scale.y, this.k / scale.z, 0,
+      this.a / safeScaleX, this.b / safeScaleY, this.c / safeScaleZ, 0,
+      this.e / safeScaleX, this.f / safeScaleY, this.g / safeScaleZ, 0,
+      this.i / safeScaleX, this.j / safeScaleY, this.k / safeScaleZ, 0,
       0, 0, 0, 1
     );
 
@@ -347,7 +462,8 @@ export class BoundingSphere {
   toString(): string {
     const p = this.point;
     const r = this.radius;
-    return `${p.x}, ${p.y}, ${p.z} ${r}`;
+    const z = p.z ?? 0;
+    return `${p.x}, ${p.y}, ${z} ${r}`;
   }
 
   toJSON(): Record<string, any> {
@@ -370,7 +486,9 @@ export class BoundingBox {
   toString(): string {
     const min = this.minVec;
     const max = this.maxVec;
-    return `${min.x}, ${min.y}, ${min.z} ${max.x}, ${max.y}, ${max.z}`;
+    const minZ = min.z ?? 0;
+    const maxZ = max.z ?? 0;
+    return `${min.x}, ${min.y}, ${minZ} ${max.x}, ${max.y}, ${maxZ}`;
   }
 
   toJSON(): Record<string, any> {

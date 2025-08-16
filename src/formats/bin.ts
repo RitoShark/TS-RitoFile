@@ -158,7 +158,7 @@ export class BINEntry {
  * Helper class for BIN file operations
  */
 export class BINHelper {
-  private static legacyRead = false;
+  public static legacyRead = false;
 
   /**
    * Fix type for legacy BIN files

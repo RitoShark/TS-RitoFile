@@ -8,6 +8,7 @@ yarn-error.log*
 dist/
 build/
 *.tsbuildinfo
+.rollup.cache/
 
 # Coverage
 coverage/
@@ -49,3 +50,15 @@ pids
 # Temporary folders
 tmp/
 temp/
+
+# Test outputs and artifacts
+tests/output/
+*.test.js.map
+
+# Editor and IDE specific
+.kiro/cache/
+.kiro/logs/
+
+# Package manager lockfiles (optional - uncomment if you want to ignore)
+# package-lock.json
+# yarn.lock

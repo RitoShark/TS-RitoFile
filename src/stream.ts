@@ -26,16 +26,57 @@ export class BinStream {
     } else if (data instanceof ArrayBuffer) {
       this.buffer = writable ? data.slice() : data; // Copy if writable
     } else if (data instanceof Uint8Array) {
-      this.buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
-    } else if (typeof Buffer !== 'undefined' && data instanceof Buffer) {
-      // Node.js Buffer support
-      this.buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+      // Handle Uint8Array properly - create a new ArrayBuffer from the data
+      if (data.buffer instanceof ArrayBuffer) {
+        this.buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+      } else {
+        // Handle SharedArrayBuffer case by creating a new ArrayBuffer
+        const newBuffer = new ArrayBuffer(data.byteLength);
+        new Uint8Array(newBuffer).set(data);
+        this.buffer = newBuffer;
+      }
+      if (writable) {
+        // If writable, create a copy to avoid modifying the original
+        const copy = new ArrayBuffer(this.buffer.byteLength);
+        new Uint8Array(copy).set(new Uint8Array(this.buffer));
+        this.buffer = copy;
+      }
+    } else if (this.isBuffer(data)) {
+      // Node.js Buffer support with proper type checking
+      const buffer = data as Buffer;
+      if (buffer.buffer instanceof ArrayBuffer) {
+        this.buffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+      } else {
+        // Handle SharedArrayBuffer case by creating a new ArrayBuffer
+        const newBuffer = new ArrayBuffer(buffer.byteLength);
+        new Uint8Array(newBuffer).set(new Uint8Array(buffer));
+        this.buffer = newBuffer;
+      }
+      if (writable) {
+        // If writable, create a copy to avoid modifying the original
+        const copy = new ArrayBuffer(this.buffer.byteLength);
+        new Uint8Array(copy).set(new Uint8Array(this.buffer));
+        this.buffer = copy;
+      }
     } else {
       throw new Error('Unsupported data type. Expected ArrayBuffer, Uint8Array, or Buffer.');
     }
     
     this.view = new DataView(this.buffer);
     this.maxPosition = data ? this.buffer.byteLength : 0;
+  }
+
+  /**
+   * Checks if the given object is a Node.js Buffer
+   * @param obj - Object to check
+   * @returns True if the object is a Buffer
+   */
+  private isBuffer(obj: any): obj is Buffer {
+    return typeof Buffer !== 'undefined' && 
+           obj != null && 
+           obj.constructor != null && 
+           typeof obj.constructor.isBuffer === 'function' && 
+           obj.constructor.isBuffer(obj);
   }
 
   /**
@@ -853,7 +894,7 @@ export class BinStream {
       case 'utf8':
         return new TextEncoder().encode(value);
       
-      case 'ascii':
+      case 'ascii': {
         // ASCII encoding (7-bit)
         const asciiBytes = new Uint8Array(value.length);
         for (let i = 0; i < value.length; i++) {
@@ -864,9 +905,10 @@ export class BinStream {
           asciiBytes[i] = charCode;
         }
         return asciiBytes;
+      }
       
       case 'latin1':
-      case 'iso-8859-1':
+      case 'iso-8859-1': {
         // Latin-1 encoding (8-bit)
         const latin1Bytes = new Uint8Array(value.length);
         for (let i = 0; i < value.length; i++) {
@@ -877,9 +919,10 @@ export class BinStream {
           latin1Bytes[i] = charCode;
         }
         return latin1Bytes;
+      }
       
       case 'utf-16le':
-      case 'utf16le':
+      case 'utf16le': {
         // UTF-16 Little Endian
         const utf16Bytes = new Uint8Array(value.length * 2);
         for (let i = 0; i < value.length; i++) {
@@ -888,6 +931,7 @@ export class BinStream {
           utf16Bytes[i * 2 + 1] = (charCode >> 8) & 0xFF;
         }
         return utf16Bytes;
+      }
       
       default:
         throw new Error(`Unsupported encoding: ${encoding}`);
@@ -916,7 +960,7 @@ export class BinStream {
       case 'utf8':
         return new TextDecoder('utf-8').decode(bytes);
       
-      case 'ascii':
+      case 'ascii': {
         // ASCII decoding (7-bit)
         let asciiResult = '';
         for (let i = 0; i < bytes.length; i++) {
@@ -926,18 +970,20 @@ export class BinStream {
           asciiResult += String.fromCharCode(bytes[i]);
         }
         return asciiResult;
+      }
       
       case 'latin1':
-      case 'iso-8859-1':
+      case 'iso-8859-1': {
         // Latin-1 decoding (8-bit)
         let latin1Result = '';
         for (let i = 0; i < bytes.length; i++) {
           latin1Result += String.fromCharCode(bytes[i]);
         }
         return latin1Result;
+      }
       
       case 'utf-16le':
-      case 'utf16le':
+      case 'utf16le': {
         // UTF-16 Little Endian
         if (bytes.length % 2 !== 0) {
           throw new Error('UTF-16LE requires even number of bytes');
@@ -948,6 +994,7 @@ export class BinStream {
           utf16Result += String.fromCharCode(charCode);
         }
         return utf16Result;
+      }
       
       default:
         throw new Error(`Unsupported encoding: ${encoding}`);
@@ -1007,5 +1054,46 @@ export class BinStream {
     const result = new Uint8Array(this.buffer, this.position, count);
     this.position += count;
     return result;
+  }
+
+  /**
+   * Pads the stream position to the specified alignment
+   * @param alignment - Byte alignment (e.g., 4 for 4-byte alignment)
+   */
+  pad(alignment: number): void {
+    if (alignment <= 0) {
+      throw new Error('Alignment must be positive');
+    }
+    
+    const remainder = this.position % alignment;
+    if (remainder !== 0) {
+      const paddingBytes = alignment - remainder;
+      if (this.isWritable) {
+        // Write padding bytes (zeros)
+        for (let i = 0; i < paddingBytes; i++) {
+          this.writeU8(0);
+        }
+      } else {
+        // Just skip padding bytes when reading
+        this.skip(paddingBytes);
+      }
+    }
+  }
+
+  /**
+   * Returns the current position (alias for tell())
+   * @returns Current byte position
+   */
+  end(): number {
+    return this.tell();
+  }
+
+  /**
+   * Reads Matrix4 (4x4 matrix) - alias for readMat4()
+   * @param count - Number of matrices to read (default: 1)
+   * @returns Single Matrix4 or array of Matrix4
+   */
+  readMtx4(count: number = 1): Matrix4 | Matrix4[] {
+    return this.readMat4(count);
   }
 }

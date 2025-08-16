@@ -11,15 +11,4 @@ export interface JSONSerializable {
   toJSON(): any;
 }
 
-// Custom exception classes - will be implemented in task 5.1
-export class PyritoFileError extends Error {
-  // Implementation will be added in task 5.1
-}
-
-export class WrongFileSignatureError extends PyritoFileError {
-  // Implementation will be added in task 5.1
-}
-
-export class UnsupportedFileVersionError extends PyritoFileError {
-  // Implementation will be added in task 5.1
-}
+// Error classes are exported from src/errors.ts to avoid conflicts

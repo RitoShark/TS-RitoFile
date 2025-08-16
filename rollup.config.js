@@ -12,6 +12,11 @@ const external = [
   'fs', 'path', 'util', 'crypto', 'zlib'
 ];
 
+// For CommonJS, we want to bundle internal modules but keep Node.js built-ins external
+const externalCjs = [
+  'fs', 'path', 'util', 'crypto', 'zlib'
+];
+
 const commonPlugins = [
   typescript({
     sourceMap: !isProduction,
@@ -32,7 +37,7 @@ export default [
     input: 'src/index.ts',
     output: {
       ...commonOutput,
-      file: 'dist/cjs/index.js',
+      file: 'dist/cjs/index.cjs',
       format: 'cjs'
     },
     plugins: [
@@ -43,7 +48,7 @@ export default [
         removeComments: isProduction
       })
     ],
-    external,
+    external: externalCjs,
     onwarn(warning, warn) {
       if (warning.code === 'CIRCULAR_DEPENDENCY') return;
       warn(warning);

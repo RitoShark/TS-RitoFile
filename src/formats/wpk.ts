@@ -101,7 +101,7 @@ export class WPK {
    * @param raw - Whether to return raw buffer instead of writing to file
    * @returns ArrayBuffer if raw is true, void otherwise
    */
-  write(path: string, wemDatas: Uint8Array[], raw?: boolean): ArrayBuffer | void {
+  write(path: string, wemDatas: ArrayBuffer[] | Uint8Array[], raw?: boolean): ArrayBuffer | void {
     const bs = new BinStream(undefined, true);
 
     // Magic, version
@@ -125,7 +125,7 @@ export class WPK {
     for (let i = 0; i < this.wems!.length; i++) {
       const wem = this.wems![i];
       wemOffsets.push(bs.tell());
-      wem.size = wemDatas[i].length;
+      wem.size = wemDatas[i] instanceof ArrayBuffer ? (wemDatas[i] as ArrayBuffer).byteLength : (wemDatas[i] as Uint8Array).length;
       
       // Reserve space for data offset
       wemDataOffsets.push(bs.tell());
@@ -150,7 +150,8 @@ export class WPK {
       bs.seek(currentPos);
       
       // Write WEM data
-      bs.writeU8(...Array.from(wemDatas[i]));
+      const wemData = wemDatas[i] instanceof ArrayBuffer ? new Uint8Array(wemDatas[i] as ArrayBuffer) : wemDatas[i] as Uint8Array;
+      bs.writeU8(...Array.from(wemData));
     }
 
     // Update WEM offsets
