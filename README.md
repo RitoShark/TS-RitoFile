@@ -1,0 +1,301 @@
+# TS-RitoFile
+
+A TypeScript library for reading and manipulating League of Legends game files. This is a complete TypeScript port of the original Python pyritofile library, maintaining 1:1 API compatibility while providing full type safety and modern JavaScript features.
+
+## How It Works
+
+TS-RitoFile provides a comprehensive toolkit for working with Riot Games' proprietary file formats used in League of Legends. The library operates by:
+
+1. **Binary Parsing**: Each file format class contains specialized parsers that read binary data structures according to Riot's specifications
+2. **Type Safety**: All data structures are fully typed, providing IntelliSense and compile-time error checking
+3. **Cross-Platform**: Uses platform-agnostic APIs (ArrayBuffer, typed arrays) that work identically in Node.js and browsers
+4. **Memory Efficient**: Processes files using streaming techniques and minimal memory allocations
+5. **Hash-Based Lookups**: Implements Riot's hashing algorithms for efficient file identification and extraction from archives
+
+The library abstracts away the complexity of binary file parsing while maintaining the exact same data structures and behavior as the original Python implementation.
+
+## Features
+
+- **Complete file format support**: SKN, SKL, BIN, WAD, TEX, ANM, SO, MAPGEO, BNK, WPK, RST
+- **Cross-platform**: Works in Node.js and browsers
+- **TypeScript native**: Full type definitions included
+- **Binary compatible**: Produces identical output to the Python version
+- **Modern build system**: CommonJS and ES modules support
+- **Zero dependencies**: No external runtime dependencies
+
+## Installation
+
+```bash
+npm install ts-ritofile
+```
+
+## Quick Start
+
+### Node.js (CommonJS)
+
+```javascript
+const { SKN } = require('ts-ritofile');
+
+const skn = new SKN();
+skn.read('path/to/file.skn');
+console.log(JSON.stringify(skn.toJSON(), null, 2));
+```
+
+### ES Modules / TypeScript
+
+```typescript
+import { SKN, SKL, BIN, WAD } from 'ts-ritofile';
+
+// Read a skin mesh file
+const skn = new SKN();
+skn.read('champion.skn');
+
+// Read a skeleton file
+const skl = new SKL();
+skl.read('champion.skl');
+
+// Read a binary data file
+const bin = new BIN();
+bin.read('data.bin');
+
+// Read a WAD archive
+const wad = new WAD();
+wad.read('archive.wad');
+```
+
+### Browser Usage
+
+```html
+<script type="module">
+import { SKN, readSKN } from 'https://unpkg.com/ts-ritofile/dist/esm/index.js';
+
+// Using class instance
+const skn = new SKN();
+skn.read(null, arrayBuffer); // Pass ArrayBuffer directly
+
+// Using utility function
+const sknData = readSKN('', arrayBuffer);
+console.log(sknData.toJSON());
+</script>
+```
+
+## API Reference
+
+### File Format Classes
+
+All file format classes follow the same pattern:
+
+```typescript
+class FileFormat {
+  read(path: string, raw?: ArrayBuffer | Uint8Array | Buffer): void;
+  write(path: string, raw?: boolean): ArrayBuffer | void;
+  toJSON(): Record<string, any>;
+}
+```
+
+#### SKN (Skin Mesh)
+```typescript
+import { SKN, SKNVertexType } from 'ts-ritofile';
+
+const skn = new SKN();
+skn.read('model.skn');
+
+console.log(`Vertices: ${skn.vertices.length}`);
+console.log(`Submeshes: ${skn.submeshes.length}`);
+console.log(`Vertex Type: ${SKNVertexType[skn.vertexType!]}`);
+```
+
+#### SKL (Skeleton)
+```typescript
+import { SKL } from 'ts-ritofile';
+
+const skl = new SKL();
+skl.read('skeleton.skl');
+
+console.log(`Joints: ${skl.joints.length}`);
+skl.joints.forEach((joint, i) => {
+  console.log(`Joint ${i}: ${joint.name}`);
+});
+```
+
+#### BIN (Binary Data)
+```typescript
+import { BIN } from 'ts-ritofile';
+
+const bin = new BIN();
+bin.read('data.bin');
+
+console.log(`Entries: ${bin.entries.length}`);
+bin.entries.forEach(entry => {
+  console.log(`${entry.path}: ${entry.type}`);
+});
+```
+
+#### WAD (Archive)
+```typescript
+import { WAD, WADCompressionType } from 'ts-ritofile';
+
+const wad = new WAD();
+wad.read('archive.wad');
+
+console.log(`Files: ${wad.chunks.length}`);
+wad.chunks.forEach(chunk => {
+  console.log(`${chunk.hash}: ${chunk.extension} (${WADCompressionType[chunk.compressionType]})`);
+});
+
+// Extract a file
+const fileData = wad.extractFile('path/to/file.ext');
+```
+
+### Utility Functions
+
+The library provides utility functions for common operations:
+
+```typescript
+import { 
+  readSKN, writeSKN,
+  readSKL, writeSKL,
+  readBIN, writeBIN,
+  readWAD, writeWAD,
+  // ... other formats
+} from 'ts-ritofile';
+
+// Read files directly
+const sknData = readSKN('model.skn');
+const sklData = readSKL('skeleton.skl');
+
+// Write files
+writeSKN('output.skn', sknData);
+writeSKL('output.skl', sklData);
+```
+
+### Mathematical Structures
+
+```typescript
+import { Vector, Quaternion, Matrix4, BoundingBox, BoundingSphere } from 'ts-ritofile';
+
+// 3D Vector
+const position = new Vector(1.0, 2.0, 3.0);
+const direction = new Vector(0.0, 1.0, 0.0);
+const interpolated = Vector.lerp(position, direction, 0.5);
+
+// Quaternion for rotations
+const rotation = new Quaternion(0, 0, 0, 1);
+const rotated = Quaternion.slerp(rotation, new Quaternion(0, 0, 0.707, 0.707), 0.5);
+
+// 4x4 Transformation Matrix
+const transform = new Matrix4(
+  1, 0, 0, 0,
+  0, 1, 0, 0,
+  0, 0, 1, 0,
+  0, 0, 0, 1
+);
+const [translation, rotation2, scale] = transform.decompose();
+```
+
+### Hash Functions
+
+```typescript
+import { elf, fnv1, fnv1a, binHash, wadHash, nameToHex } from 'ts-ritofile';
+
+const hash1 = elf('filename.txt');
+const hash2 = fnv1('data/path');
+const hash3 = fnv1a('asset.dds');
+
+const binHashValue = binHash('Characters/Ahri/Skins/Base');
+const wadHashValue = wadHash('assets/characters/ahri/ahri.skn');
+const hexName = nameToHex('SomeAssetName');
+```
+
+## Supported File Formats
+
+| Format | Description | Read | Write |
+|--------|-------------|------|-------|
+| SKN | Skin mesh files (3D models) | ✅ | ✅ |
+| SKL | Skeleton files (bone hierarchies) | ✅ | ✅ |
+| BIN | Binary data files | ✅ | ✅ |
+| WAD | Archive files | ✅ | ✅ |
+| TEX | Texture files | ✅ | ✅ |
+| ANM | Animation files | ✅ | ✅ |
+| SO | Static object files (SCO/SCB) | ✅ | ✅ |
+| MAPGEO | Map geometry files | ✅ | ✅ |
+| BNK | Audio bank files | ✅ | ✅ |
+| WPK | Audio package files | ✅ | ✅ |
+| RST | Additional format files | ✅ | ❌ |
+
+## TypeScript Support
+
+This library is written in TypeScript and includes complete type definitions:
+
+```typescript
+import { SKN, SKNVertex, SKNSubmesh, SKNVertexType } from 'ts-ritofile';
+
+const skn: SKN = new SKN();
+const vertex: SKNVertex = skn.vertices[0];
+const vertexType: SKNVertexType = skn.vertexType!;
+```
+
+## Browser Compatibility
+
+The library works in modern browsers that support:
+- ES2020 features
+- ArrayBuffer and typed arrays
+- ES modules (for the ESM build)
+
+For older browsers, use the CommonJS build with a bundler like Webpack or Rollup.
+
+## Node.js Compatibility
+
+- Node.js 14.0.0 or higher
+- Works with both CommonJS and ES modules
+- Full Buffer support for binary operations
+
+## Performance
+
+The library is optimized for performance:
+- Efficient binary parsing using typed arrays
+- Minimal memory allocations
+- Streaming support for large files
+- Zero runtime dependencies
+
+## Migration from Python
+
+The TypeScript API is designed to be nearly identical to the Python version:
+
+```python
+# Python
+from pyritofile import SKN
+skn = SKN()
+skn.read('file.skn')
+data = skn.__json__()
+```
+
+```typescript
+// TypeScript
+import { SKN } from 'ts-ritofile';
+const skn = new SKN();
+skn.read('file.skn');
+const data = skn.toJSON();
+```
+
+## Contributing
+
+Contributions are welcome! Please ensure:
+- All tests pass (`npm test`)
+- Code follows the existing style (`npm run lint`)
+- TypeScript compiles without errors (`npm run typecheck`)
+
+## License
+
+MIT License - see LICENSE file for details.
+
+## Credits
+
+- Original Python library by [Tarngaina](https://github.com/tarngaina) from the [LtMAO](https://github.com/tarngaina/LtMAO) project
+- Python package published by [GuiSaiUwU](https://github.com/GuiSaiUwU)
+- TypeScript port maintains full compatibility with the original
+
+## Related Projects
+
+- [LeagueToolkit](https://github.com/LeagueToolkit/LeagueToolkit) - C# library for League of Legends files
+- [LtMAO](https://github.com/tarngaina/LtMAO) - Original project containing the Python implementation
