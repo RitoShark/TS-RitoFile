@@ -185,3 +185,247 @@ export function wadHash(name: string): string {
   const hash = wadHashValue(name);
   return hash.toString(16).padStart(16, '0');
 }
+
+/**
+ * CACHED_BIN_HASHES utility class
+ * 
+ * A dictionary-like caching mechanism for hash computations that uses JavaScript Proxy
+ * to automatically compute and cache hash values on first access. This provides
+ * significant performance improvements when repeatedly looking up the same hash values.
+ * 
+ * @example
+ * ```typescript
+ * const cache = new CACHED_BIN_HASHES();
+ * 
+ * // First access computes and caches the hash
+ * const hash1 = cache['myFileName']; // Computes binHash('myFileName')
+ * 
+ * // Subsequent accesses return cached value
+ * const hash2 = cache['myFileName']; // Returns cached value, no computation
+ * 
+ * // Works with any string key
+ * const hash3 = cache['anotherFile']; // Computes binHash('anotherFile')
+ * ```
+ */
+export class CACHED_BIN_HASHES {
+  private cache: Map<string, string> = new Map();
+
+  /**
+   * Creates a new CACHED_BIN_HASHES instance with automatic caching behavior
+   * 
+   * The constructor returns a Proxy that intercepts property access to provide
+   * dictionary-like behavior with automatic hash computation and caching.
+   */
+  constructor() {
+    // Return a Proxy to intercept property access and provide dictionary-like behavior
+    return new Proxy(this, {
+      /**
+       * Intercepts property get operations to provide automatic hash computation and caching
+       * @param target The CACHED_BIN_HASHES instance
+       * @param prop The property being accessed
+       * @returns The cached hash value or computed hash value for string properties
+       */
+      get(target, prop: string | symbol): any {
+        // First check if this is a method or property on the target object
+        if (prop in target || typeof prop === 'symbol') {
+          return Reflect.get(target, prop);
+        }
+        
+        // Handle string properties as hash keys only if they're not methods
+        if (typeof prop === 'string') {
+          // Check if we have a cached value
+          if (!target.cache.has(prop)) {
+            // Compute and cache the hash value using binHash
+            const hashValue = binHash(prop);
+            target.cache.set(prop, hashValue);
+          }
+          return target.cache.get(prop);
+        }
+        
+        // For anything else, use default behavior
+        return Reflect.get(target, prop);
+      },
+
+      /**
+       * Intercepts property set operations to allow manual cache updates
+       * @param target The CACHED_BIN_HASHES instance
+       * @param prop The property being set
+       * @param value The value to set
+       * @returns True if the operation succeeded
+       */
+      set(target, prop: string | symbol, value: any): boolean {
+        // Don't intercept setting of existing properties/methods
+        if (prop in target || typeof prop === 'symbol') {
+          return Reflect.set(target, prop, value);
+        }
+        
+        // Handle string properties as hash keys
+        if (typeof prop === 'string') {
+          target.cache.set(prop, value);
+          return true;
+        }
+        
+        // For non-string properties, use default behavior
+        return Reflect.set(target, prop, value);
+      },
+
+      /**
+       * Intercepts 'in' operator and hasOwnProperty checks
+       * @param target The CACHED_BIN_HASHES instance
+       * @param prop The property being checked
+       * @returns True if the property exists in the cache or on the object
+       */
+      has(target, prop: string | symbol): boolean {
+        // Check if it's a method or property on the target first
+        if (Reflect.has(target, prop)) {
+          return true;
+        }
+        
+        if (typeof prop === 'string') {
+          return target.cache.has(prop);
+        }
+        return false;
+      },
+
+      /**
+       * Intercepts Object.keys() and similar operations
+       * @param target The CACHED_BIN_HASHES instance
+       * @returns Array of cached keys
+       */
+      ownKeys(target): ArrayLike<string | symbol> {
+        // Combine object keys with cached keys
+        const objectKeys = Reflect.ownKeys(target);
+        const cacheKeys = Array.from(target.cache.keys());
+        return [...objectKeys, ...cacheKeys];
+      },
+
+      /**
+       * Intercepts property descriptor requests
+       * @param target The CACHED_BIN_HASHES instance
+       * @param prop The property being described
+       * @returns Property descriptor or undefined
+       */
+      getOwnPropertyDescriptor(target, prop: string | symbol): PropertyDescriptor | undefined {
+        // Check if it's a property on the target first
+        const targetDescriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+        if (targetDescriptor) {
+          return targetDescriptor;
+        }
+        
+        if (typeof prop === 'string' && target.cache.has(prop)) {
+          return {
+            enumerable: true,
+            configurable: true,
+            value: target.cache.get(prop)
+          };
+        }
+        return undefined;
+      }
+    });
+  }
+
+  /**
+   * Gets all cached keys
+   * @returns Array of all cached string keys
+   */
+  keys(): string[] {
+    return Array.from(this.cache.keys());
+  }
+
+  /**
+   * Gets all cached values
+   * @returns Array of all cached hash values
+   */
+  values(): string[] {
+    return Array.from(this.cache.values());
+  }
+
+  /**
+   * Gets all cached entries as key-value pairs
+   * @returns Array of [key, value] tuples
+   */
+  entries(): [string, string][] {
+    return Array.from(this.cache.entries());
+  }
+
+  /**
+   * Gets the number of cached entries
+   * @returns Number of cached hash values
+   */
+  get size(): number {
+    return this.cache.size;
+  }
+
+  /**
+   * Clears all cached entries
+   */
+  clear(): void {
+    this.cache.clear();
+  }
+
+  /**
+   * Checks if a key exists in the cache
+   * @param key The key to check
+   * @returns True if the key exists in the cache
+   */
+  has(key: string): boolean {
+    return this.cache.has(key);
+  }
+
+  /**
+   * Manually sets a hash value in the cache
+   * @param key The key to set
+   * @param value The hash value to cache
+   */
+  set(key: string, value: string): void {
+    this.cache.set(key, value);
+  }
+
+  /**
+   * Gets a hash value from the cache, computing it if necessary
+   * @param key The key to get
+   * @returns The cached or computed hash value
+   */
+  get(key: string): string {
+    if (!this.cache.has(key)) {
+      this.cache.set(key, binHash(key));
+    }
+    return this.cache.get(key)!;
+  }
+
+  /**
+   * Deletes a key from the cache
+   * @param key The key to delete
+   * @returns True if the key was deleted, false if it didn't exist
+   */
+  delete(key: string): boolean {
+    return this.cache.delete(key);
+  }
+
+  /**
+   * Iterates over cached entries
+   * @returns Iterator for [key, value] pairs
+   */
+  [Symbol.iterator](): Iterator<[string, string]> {
+    return this.cache[Symbol.iterator]();
+  }
+
+  /**
+   * Returns a string representation of the cache
+   * @returns String representation showing cached entries
+   */
+  toString(): string {
+    const entries = Array.from(this.cache.entries())
+      .map(([key, value]) => `${key}: ${value}`)
+      .join(', ');
+    return `CACHED_BIN_HASHES { ${entries} }`;
+  }
+
+  /**
+   * Returns a JSON representation of the cache
+   * @returns Plain object with all cached key-value pairs
+   */
+  toJSON(): Record<string, string> {
+    return Object.fromEntries(this.cache.entries());
+  }
+}

@@ -68,3 +68,60 @@ export class UnsupportedFileVersionError extends PyritoFileError {
     }
   }
 }
+
+/**
+ * Error thrown when stream operations fail
+ */
+export class StreamError extends PyritoFileError {
+  public readonly operation: string;
+
+  constructor(message: string, operation: string) {
+    const fullMessage = `Stream error during ${operation}: ${message}`;
+    
+    super(fullMessage, 'STREAM_ERROR');
+    this.name = 'StreamError';
+    this.operation = operation;
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, StreamError);
+    }
+  }
+}
+
+/**
+ * Error thrown when compression/decompression operations fail
+ */
+export class CompressionError extends PyritoFileError {
+  public readonly compressionType: string;
+
+  constructor(message: string, compressionType: string) {
+    const fullMessage = `Compression error (${compressionType}): ${message}`;
+    
+    super(fullMessage, 'COMPRESSION_ERROR');
+    this.name = 'CompressionError';
+    this.compressionType = compressionType;
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, CompressionError);
+    }
+  }
+}
+
+/**
+ * Error thrown when hash-related operations fail
+ */
+export class HashError extends PyritoFileError {
+  public readonly hashValue?: string;
+
+  constructor(message: string, hashValue?: string) {
+    const fullMessage = `Hash error${hashValue ? ` for ${hashValue}` : ''}: ${message}`;
+    
+    super(fullMessage, 'HASH_ERROR');
+    this.name = 'HashError';
+    this.hashValue = hashValue;
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, HashError);
+    }
+  }
+}

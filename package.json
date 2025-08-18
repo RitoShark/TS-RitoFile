@@ -1,5 +1,5 @@
 {
-  "name": "pyritofile",
+  "name": "ts-ritofile",
   "version": "1.0.0",
   "type": "module",
   "description": "TypeScript library for reading and manipulating League of Legends game files including SKN, SKL, BIN, WAD, TEX, ANM and other formats",
@@ -8,36 +8,36 @@
   "types": "dist/types/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/types/index.d.ts",
       "import": "./dist/esm/index.js",
-      "require": "./dist/cjs/index.cjs",
-      "types": "./dist/types/index.d.ts"
+      "require": "./dist/cjs/index.cjs"
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "npm run clean && npm run build:types && rollup -c rollup.config.js",
-    "build:dev": "npm run clean && npm run build:types && rollup -c rollup.config.js --environment NODE_ENV:development",
-    "build:prod": "npm run clean && npm run build:types && rollup -c rollup.config.js --environment NODE_ENV:production",
-    "build:types": "tsc --project tsconfig.build.json --emitDeclarationOnly --declarationMap --outDir dist/types",
+    "build": "npm run clean && npm run build:types && npx rollup -c rollup.config.js",
+    "build:dev": "npm run clean && npm run build:types && npx rollup -c rollup.config.js --environment NODE_ENV:development",
+    "build:prod": "npm run clean && npm run build:types && npx rollup -c rollup.config.js --environment NODE_ENV:production",
+    "build:types": "npx tsc --project tsconfig.build.json --emitDeclarationOnly --declarationMap --outDir dist/types",
     "build:cjs": "rollup -c rollup.config.js --environment TARGET:cjs",
     "build:cjs:dev": "rollup -c rollup.config.js --environment NODE_ENV:development,TARGET:cjs",
     "build:cjs:prod": "rollup -c rollup.config.js --environment NODE_ENV:production,TARGET:cjs",
     "build:esm": "rollup -c rollup.config.js --environment TARGET:esm",
     "build:esm:dev": "rollup -c rollup.config.js --environment NODE_ENV:development,TARGET:esm",
     "build:esm:prod": "rollup -c rollup.config.js --environment NODE_ENV:production,TARGET:esm",
-    "clean": "rimraf dist",
-    "dev": "tsc --project tsconfig.json --watch",
-    "dev:cjs": "rollup -c rollup.config.js --environment NODE_ENV:development,TARGET:cjs --watch",
-    "dev:esm": "rollup -c rollup.config.js --environment NODE_ENV:development,TARGET:esm --watch",
-    "lint": "eslint src/**/*.ts",
-    "lint:fix": "eslint src/**/*.ts --fix",
+    "clean": "node -e \"require('fs').rmSync('dist', {recursive: true, force: true})\"",
+    "dev": "npx tsc --project tsconfig.json --watch",
+    "dev:cjs": "npx rollup -c rollup.config.js --environment NODE_ENV:development,TARGET:cjs --watch",
+    "dev:esm": "npx rollup -c rollup.config.js --environment NODE_ENV:development,TARGET:esm --watch",
+    "lint": "npx eslint src/**/*.ts",
+    "lint:fix": "npx eslint src/**/*.ts --fix",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
-    "typecheck": "tsc --project tsconfig.json --noEmit",
-    "typecheck:build": "tsc --project tsconfig.build.json --noEmit",
+    "typecheck": "npx tsc --project tsconfig.json --noEmit",
+    "typecheck:build": "npx tsc --project tsconfig.build.json --noEmit",
     "validate": "npm run typecheck && npm run lint",
     "prepublishOnly": "npm run validate && npm run build:prod"
   },
@@ -61,7 +61,7 @@
     "nodejs",
     "browser"
   ],
-  "author": "pyritofile contributors",
+  "author": "SirDexal",
   "license": "GPL-3.0",
   "devDependencies": {
     "@rollup/plugin-typescript": "^11.1.0",
@@ -80,16 +80,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-org/pyritofile-ts.git"
+    "url": "git+https://github.com/RitoShark/TS-RitoFile.git"
   },
   "bugs": {
-    "url": "https://github.com/your-org/pyritofile-ts/issues"
+    "url": "https://github.com/RitoShark/TS-RitoFile/issues"
   },
-  "homepage": "https://github.com/your-org/pyritofile-ts#readme",
-  "funding": {
-    "type": "github",
-    "url": "https://github.com/sponsors/your-org"
-  },
+  "homepage": "https://github.com/RitoShark/TS-RitoFile#readme",
   "publishConfig": {
     "access": "public"
   },

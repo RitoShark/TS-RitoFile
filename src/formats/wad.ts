@@ -1,6 +1,6 @@
 // WAD file format handler
 import { BinStream } from '../stream';
-import { WrongFileSignatureError, UnsupportedFileVersionError } from '../errors';
+import { WrongFileSignatureError, UnsupportedFileVersionError, StreamError, CompressionError } from '../errors';
 
 /**
  * Enum representing different compression types in WAD files
@@ -95,48 +95,130 @@ export class WADChunk {
   }
 
   /**
+   * Checks if compression libraries are available for the specified compression type
+   * @param compressionType - The compression type to check
+   * @returns True if the required library is available
+   */
+  isCompressionSupported(compressionType: WADCompressionType): boolean {
+    switch (compressionType) {
+      case WADCompressionType.Raw:
+        return true; // No library needed
+      case WADCompressionType.Gzip:
+        return this.isGzipAvailable();
+      case WADCompressionType.Satellite:
+        return false; // Not supported
+      case WADCompressionType.Zstd:
+      case WADCompressionType.ZstdChunked:
+        return this.isZstdAvailable();
+      default:
+        return false; // Unknown compression type
+    }
+  }
+
+  /**
+   * Gets a descriptive message about compression library requirements
+   * @param compressionType - The compression type
+   * @returns Human-readable message about library requirements
+   */
+  getCompressionRequirements(compressionType: WADCompressionType): string {
+    switch (compressionType) {
+      case WADCompressionType.Raw:
+        return 'No additional library required';
+      case WADCompressionType.Gzip:
+        return 'Requires pako library: npm install pako @types/pako';
+      case WADCompressionType.Satellite:
+        return 'Satellite compression is not supported';
+      case WADCompressionType.Zstd:
+      case WADCompressionType.ZstdChunked:
+        return 'Requires Zstd library: npm install @bokuweb/zstd-wasm';
+      default:
+        return `Unknown compression type: ${compressionType}`;
+    }
+  }
+
+  /**
    * Reads and decompresses chunk data from the stream
    * @param bs - Binary stream to read from
    */
   readData(bs: BinStream): void {
     if (this.offset === undefined || this.compressedSize === undefined) {
-      throw new Error('Chunk offset and compressed size must be set before reading data');
+      throw new StreamError('Chunk offset and compressed size must be set before reading data', 'readData');
     }
 
-    bs.seek(this.offset);
-    const raw = bs.read(this.compressedSize);
+    try {
+      bs.seek(this.offset);
+      const raw = bs.read(this.compressedSize);
 
-    switch (this.compressionType) {
-      case WADCompressionType.Raw:
-        this.data = raw;
-        break;
-      case WADCompressionType.Gzip:
-        this.data = this.decompressGzip(raw);
-        break;
-      case WADCompressionType.Satellite:
-        // Satellite compression is not supported
-        this.data = undefined;
-        break;
-      case WADCompressionType.Zstd:
-        this.data = this.decompressZstd(raw);
-        break;
-      case WADCompressionType.ZstdChunked:
-        // Check if it's actually Zstd compressed
-        if (raw.length >= 4 && 
-            raw[0] === 0x28 && raw[1] === 0xb5 && 
-            raw[2] === 0x2f && raw[3] === 0xfd) {
-          this.data = this.decompressZstd(raw);
-        } else {
+      switch (this.compressionType) {
+        case WADCompressionType.Raw:
           this.data = raw;
-        }
-        break;
-      default:
-        throw new Error(`Unsupported compression type: ${this.compressionType}`);
-    }
+          break;
+        case WADCompressionType.Gzip:
+          try {
+            this.data = this.decompressGzip(raw);
+          } catch (error) {
+            throw new CompressionError(
+              `Failed to decompress Gzip data: ${error instanceof Error ? error.message : String(error)}`,
+              'Gzip'
+            );
+          }
+          break;
+        case WADCompressionType.Satellite:
+          // Satellite compression is not supported - handle gracefully
+          console.warn('Satellite compression is not supported, chunk data will be undefined');
+          this.data = undefined;
+          break;
+        case WADCompressionType.Zstd:
+          try {
+            this.data = this.decompressZstd(raw);
+          } catch (error) {
+            throw new CompressionError(
+              `Failed to decompress Zstd data: ${error instanceof Error ? error.message : String(error)}`,
+              'Zstd'
+            );
+          }
+          break;
+        case WADCompressionType.ZstdChunked:
+          try {
+            // Check if it's actually Zstd compressed
+            if (raw.length >= 4 && 
+                raw[0] === 0x28 && raw[1] === 0xb5 && 
+                raw[2] === 0x2f && raw[3] === 0xfd) {
+              this.data = this.decompressZstd(raw);
+            } else {
+              this.data = raw;
+            }
+          } catch (error) {
+            throw new CompressionError(
+              `Failed to decompress ZstdChunked data: ${error instanceof Error ? error.message : String(error)}`,
+              'ZstdChunked'
+            );
+          }
+          break;
+        default:
+          throw new CompressionError(
+            `Unsupported compression type: ${this.compressionType}`,
+            `Unknown(${this.compressionType})`
+          );
+      }
 
-    // Guess extension if not set
-    if (this.extension === undefined && this.data) {
-      this.extension = this.guessExtension(this.data);
+      // Guess extension if not set and data is available
+      if (this.extension === undefined && this.data) {
+        try {
+          this.extension = this.guessExtension(this.data);
+        } catch (error) {
+          // Extension detection failure should not prevent data reading
+          console.warn(`Failed to detect extension for chunk: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    } catch (error) {
+      if (error instanceof CompressionError || error instanceof StreamError) {
+        throw error;
+      }
+      throw new StreamError(
+        `Failed to read chunk data: ${error instanceof Error ? error.message : String(error)}`,
+        'readData'
+      );
     }
   }
 
@@ -247,36 +329,152 @@ export class WADChunk {
   }
 
   /**
+   * Checks if Gzip compression library is available
+   * @returns True if pako library is available and functional
+   */
+  private isGzipAvailable(): boolean {
+    try {
+      const pako = (globalThis as any).pako;
+      return !!(pako && typeof pako.inflate === 'function' && typeof pako.deflate === 'function');
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Decompresses Gzip data
    * @param data - Compressed data
    * @returns Decompressed data
+   * @throws CompressionError when Gzip library is not available or decompression fails
    */
   private decompressGzip(data: Uint8Array): Uint8Array {
-    // For now, throw an error as we need a Gzip implementation
-    // In a real implementation, you would use a library like pako
-    throw new Error('Gzip decompression not implemented. Use a library like pako.');
+    if (!this.isGzipAvailable()) {
+      throw new Error('Gzip decompression requires the pako library. Install it with: npm install pako @types/pako');
+    }
+
+    try {
+      const pako = (globalThis as any).pako;
+      const result = pako.inflate(data);
+      
+      // Ensure we return a Uint8Array
+      if (result instanceof Uint8Array) {
+        return result;
+      } else if (Array.isArray(result)) {
+        return new Uint8Array(result);
+      } else {
+        throw new Error('Unexpected decompression result type');
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Provide more specific error messages based on common failure scenarios
+      if (errorMessage.includes('incorrect header check')) {
+        throw new Error('Invalid Gzip header - data may be corrupted or not Gzip compressed');
+      } else if (errorMessage.includes('invalid distance')) {
+        throw new Error('Gzip data corruption detected during decompression');
+      } else if (errorMessage.includes('invalid literal/length code')) {
+        throw new Error('Gzip data contains invalid compression codes');
+      } else {
+        throw new Error(`Gzip decompression failed: ${errorMessage}`);
+      }
+    }
+  }
+
+  /**
+   * Checks if Zstd compression library is available
+   * @returns True if Zstd library is available and functional
+   */
+  private isZstdAvailable(): boolean {
+    try {
+      const zstd = (globalThis as any).zstd;
+      return !!(zstd && typeof zstd.decompress === 'function' && typeof zstd.compress === 'function');
+    } catch {
+      return false;
+    }
   }
 
   /**
    * Decompresses Zstd data
    * @param data - Compressed data
    * @returns Decompressed data
+   * @throws CompressionError when Zstd library is not available or decompression fails
    */
   private decompressZstd(data: Uint8Array): Uint8Array {
-    // For now, throw an error as we need a Zstd implementation
-    // In a real implementation, you would use a library like @bokuweb/zstd-wasm
-    throw new Error('Zstd decompression not implemented. Use a library like @bokuweb/zstd-wasm.');
+    if (!this.isZstdAvailable()) {
+      throw new Error('Zstd decompression requires a Zstd library like @bokuweb/zstd-wasm. Install it with: npm install @bokuweb/zstd-wasm');
+    }
+
+    try {
+      const zstd = (globalThis as any).zstd;
+      const result = zstd.decompress(data);
+      
+      // Ensure we return a Uint8Array
+      if (result instanceof Uint8Array) {
+        return result;
+      } else if (Array.isArray(result)) {
+        return new Uint8Array(result);
+      } else if (result && typeof result === 'object' && 'buffer' in result) {
+        // Handle Buffer-like objects
+        return new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+      } else {
+        throw new Error('Unexpected decompression result type');
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Provide more specific error messages based on common failure scenarios
+      if (errorMessage.includes('magic number')) {
+        throw new Error('Invalid Zstd magic number - data may be corrupted or not Zstd compressed');
+      } else if (errorMessage.includes('corrupted')) {
+        throw new Error('Zstd data corruption detected during decompression');
+      } else if (errorMessage.includes('unsupported')) {
+        throw new Error('Unsupported Zstd format or version');
+      } else if (errorMessage.includes('memory')) {
+        throw new Error('Insufficient memory for Zstd decompression');
+      } else {
+        throw new Error(`Zstd decompression failed: ${errorMessage}`);
+      }
+    }
   }
 
   /**
    * Compresses data using Zstd
    * @param data - Raw data to compress
    * @returns Compressed data
+   * @throws CompressionError when Zstd library is not available or compression fails
    */
   private compressZstd(data: Uint8Array): Uint8Array {
-    // For now, throw an error as we need a Zstd implementation
-    // In a real implementation, you would use a library like @bokuweb/zstd-wasm
-    throw new Error('Zstd compression not implemented. Use a library like @bokuweb/zstd-wasm.');
+    if (!this.isZstdAvailable()) {
+      throw new Error('Zstd compression requires a Zstd library like @bokuweb/zstd-wasm. Install it with: npm install @bokuweb/zstd-wasm');
+    }
+
+    try {
+      const zstd = (globalThis as any).zstd;
+      const result = zstd.compress(data);
+      
+      // Ensure we return a Uint8Array
+      if (result instanceof Uint8Array) {
+        return result;
+      } else if (Array.isArray(result)) {
+        return new Uint8Array(result);
+      } else if (result && typeof result === 'object' && 'buffer' in result) {
+        // Handle Buffer-like objects
+        return new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+      } else {
+        throw new Error('Unexpected compression result type');
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Provide more specific error messages based on common failure scenarios
+      if (errorMessage.includes('memory')) {
+        throw new Error('Insufficient memory for Zstd compression');
+      } else if (errorMessage.includes('level')) {
+        throw new Error('Invalid Zstd compression level');
+      } else {
+        throw new Error(`Zstd compression failed: ${errorMessage}`);
+      }
+    }
   }
 
   /**
@@ -321,13 +519,20 @@ export class WADChunk {
   private guessExtension(data: Uint8Array): string | undefined {
     if (data.length < 4) return undefined;
 
-    // Check for various file signatures
+    // Special case: SKL files have a specific signature at offset 4-8
+    if (data.length >= 8 && 
+        this.arrayEquals(data.slice(4, 8), new Uint8Array([0xc3, 0x4f, 0xfd, 0x22]))) {
+      return 'skl';
+    }
+
+    // Define signature mappings based on Python implementation
     const signatures: Array<[Uint8Array, string]> = [
+      // Binary signatures
       [new Uint8Array([0x4F, 0x67, 0x67, 0x53]), 'ogg'], // 'OggS'
       [new Uint8Array([0x00, 0x01, 0x00, 0x00]), 'ttf'],
       [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), 'webm'],
       [new Uint8Array([0x74, 0x72, 0x75, 0x65]), 'ttf'], // 'true'
-      [new Uint8Array([0x4F, 0x54, 0x54, 0x4F]), 'otf'], // 'OTTO'
+      [new Uint8Array([0x4F, 0x54, 0x54, 0x4F, 0x00]), 'otf'], // 'OTTO\0'
       [new Uint8Array([0x44, 0x44, 0x53, 0x20]), 'dds'], // 'DDS '
       [new Uint8Array([0x50, 0x52, 0x4F, 0x50]), 'bin'], // 'PROP'
       [new Uint8Array([0x50, 0x54, 0x43, 0x48]), 'bin'], // 'PTCH'
@@ -335,10 +540,15 @@ export class WADChunk {
       [new Uint8Array([0x33, 0x22, 0x11, 0x00]), 'skn'],
       [new Uint8Array([0x4F, 0x45, 0x47, 0x4D]), 'mapgeo'], // 'OEGM'
       [new Uint8Array([0x54, 0x45, 0x58, 0x00]), 'tex'], // 'TEX\0'
-      [new Uint8Array([0x52, 0x57]), 'wad'] // 'RW'
+      [new Uint8Array([0x52, 0x57]), 'wad'], // 'RW'
+      [new Uint8Array([0x02, 0x3d, 0x00, 0x28]), 'troybin'], // troybin signature
+      
+      // Lua binary signatures
+      [new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00, 0x01, 0x04, 0x04]), 'luabin'], // '\x1bLuaQ\x00\x01\x04\x04'
+      [new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00, 0x01, 0x04, 0x08]), 'luabin64'], // '\x1bLuaQ\x00\x01\x04\x08'
     ];
 
-    // Check for r3d2 variants
+    // Check for r3d2 variants (must be checked before other signatures)
     if (data.length >= 8) {
       const r3d2 = new Uint8Array([0x72, 0x33, 0x64, 0x32]); // 'r3d2'
       if (this.arrayEquals(data.slice(0, 4), r3d2)) {
@@ -351,13 +561,7 @@ export class WADChunk {
       }
     }
 
-    // Check for SKL special case
-    if (data.length >= 8 && 
-        this.arrayEquals(data.slice(4, 8), new Uint8Array([0xc3, 0x4f, 0xfd, 0x22]))) {
-      return 'skl';
-    }
-
-    // Check other signatures
+    // Check binary signatures
     for (const [signature, extension] of signatures) {
       if (data.length >= signature.length && 
           this.arrayEquals(data.slice(0, signature.length), signature)) {
@@ -368,15 +572,19 @@ export class WADChunk {
     // Check for text-based formats
     const textDecoder = new TextDecoder('utf-8', { fatal: false });
     try {
-      const text = textDecoder.decode(data.slice(0, Math.min(20, data.length)));
+      // Use a larger sample for text detection to match Python behavior
+      const sampleSize = Math.min(25, data.length);
+      const text = textDecoder.decode(data.slice(0, sampleSize));
+      
+      // Text-based format detection (order matters - check longer patterns first)
+      if (text.startsWith('PreLoadBuildingBlocks = {')) return 'preload';
+      if (text.startsWith('<!-- Elements -->')) return 'template.html';
       if (text.startsWith('"use strict";')) return 'min.js';
       if (text.startsWith('<template ')) return 'template.html';
-      if (text.startsWith('<!-- Elements -->')) return 'template.html';
-      if (text.startsWith('<svg')) return 'svg';
-      if (text.startsWith('PreLoadBuildingBlocks = {')) return 'preload';
       if (text.startsWith('[ObjectBegin]')) return 'sco';
+      if (text.startsWith('<svg')) return 'svg';
     } catch {
-      // Ignore decode errors
+      // Ignore decode errors for binary data
     }
 
     return undefined;
@@ -469,6 +677,55 @@ export class WAD {
   }
 
   /**
+   * Creates a BinStream for WAD file operations
+   * @param path - File path (used for error messages)
+   * @param mode - Stream mode ('r' for read, 'w' for write)
+   * @param raw - Raw ArrayBuffer data or boolean flag for empty stream
+   * @returns BinStream instance
+   */
+  stream(path: string, mode: 'r' | 'w', raw?: ArrayBuffer | boolean): BinStream {
+    try {
+      if (raw !== undefined) {
+        if (raw === true) {
+          // Create empty writable stream
+          if (mode !== 'w') {
+            throw new StreamError('Cannot create empty stream in read mode', 'stream_creation');
+          }
+          return new BinStream(undefined, true);
+        } else if (raw instanceof ArrayBuffer) {
+          // Use provided ArrayBuffer
+          if (mode === 'r' && raw.byteLength === 0) {
+            throw new StreamError('Cannot read from empty ArrayBuffer', 'stream_creation');
+          }
+          return new BinStream(raw, mode === 'w');
+        }
+      }
+      
+      // For file path, we would need Node.js fs module
+      // For now, throw an error as we're focusing on raw buffer operations
+      throw new StreamError('File path operations not implemented. Use raw ArrayBuffer instead.', 'stream_creation');
+    } catch (error) {
+      if (error instanceof StreamError) {
+        throw error;
+      }
+      throw new StreamError(`Failed to create stream: ${error instanceof Error ? error.message : String(error)}`, 'stream_creation');
+    }
+  }
+
+  /**
+   * Checks if the given object is a Node.js Buffer
+   * @param obj - Object to check
+   * @returns True if the object is a Buffer
+   */
+  private isBuffer(obj: any): obj is Buffer {
+    return typeof Buffer !== 'undefined' && 
+           obj != null && 
+           obj.constructor != null && 
+           typeof obj.constructor.isBuffer === 'function' && 
+           obj.constructor.isBuffer(obj);
+  }
+
+  /**
    * Reads a WAD file from raw data
    * @param path - File path (used for error messages)
    * @param raw - Raw binary data as ArrayBuffer, Uint8Array, or Buffer
@@ -478,7 +735,35 @@ export class WAD {
       throw new Error('Raw data is required for reading WAD files');
     }
 
-    const bs = new BinStream(raw);
+    // Convert input to ArrayBuffer for streaming
+    let arrayBuffer: ArrayBuffer;
+    if (raw instanceof ArrayBuffer) {
+      arrayBuffer = raw;
+    } else if (raw instanceof Uint8Array) {
+      if (raw.buffer instanceof ArrayBuffer) {
+        arrayBuffer = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+      } else {
+        // Handle SharedArrayBuffer case by creating a new ArrayBuffer
+        const newBuffer = new ArrayBuffer(raw.byteLength);
+        new Uint8Array(newBuffer).set(raw);
+        arrayBuffer = newBuffer;
+      }
+    } else if (this.isBuffer(raw)) {
+      // Node.js Buffer support
+      const buffer = raw as Buffer;
+      if (buffer.buffer instanceof ArrayBuffer) {
+        arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+      } else {
+        // Handle SharedArrayBuffer case by creating a new ArrayBuffer
+        const newBuffer = new ArrayBuffer(buffer.byteLength);
+        new Uint8Array(newBuffer).set(new Uint8Array(buffer));
+        arrayBuffer = newBuffer;
+      }
+    } else {
+      throw new Error('Unsupported data type. Expected ArrayBuffer, Uint8Array, or Buffer.');
+    }
+
+    const bs = this.stream(path, 'r', arrayBuffer);
 
     // Read header
     this.signature = bs.readString(2, 'utf-8');
@@ -542,7 +827,7 @@ export class WAD {
    * @returns ArrayBuffer if raw is true, void otherwise
    */
   write(path: string, raw?: boolean): ArrayBuffer | void {
-    const bs = new BinStream(undefined, true);
+    const bs = this.stream(path, 'w', true);
 
     // Write header
     bs.writeString('RW', 2, 'utf-8'); // signature

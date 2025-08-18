@@ -1,7 +1,7 @@
 // BIN file format handler
 import { Vector, Quaternion, Matrix4 } from '../structs';
 import { BinStream } from '../stream';
-import { WrongFileSignatureError, UnsupportedFileVersionError } from '../errors';
+import { WrongFileSignatureError, UnsupportedFileVersionError, StreamError } from '../errors';
 import { fnv1a, hashToHex, hexToHash, nameToHash, nameOrHexToHash } from '../hash';
 
 /**
@@ -133,12 +133,21 @@ export class BINPatch {
  */
 export class BINEntry {
   hash?: string;
-  type?: string;
+  type: string;
   data?: BINField[];
 
   constructor(hash?: string, type?: string, data?: BINField[]) {
     this.hash = hash;
-    this.type = type;
+    
+    // Ensure type is always a string, never undefined
+    if (type === undefined || type === null) {
+      this.type = '';
+    } else if (typeof type !== 'string') {
+      throw new Error('BINEntry type must be a string');
+    } else {
+      this.type = type;
+    }
+    
     this.data = data || [];
   }
 
@@ -148,7 +157,7 @@ export class BINEntry {
   toJSON(): Record<string, any> {
     return {
       hash: this.hash,
-      type: this.type,
+      type: this.type, // Always included as it's guaranteed to be a string
       data: this.data?.map(field => field.toJSON())
     };
   }
@@ -627,21 +636,45 @@ export class BIN {
 
   /**
    * Creates a BinStream from various input types
+   * @param path - File path or identifier
+   * @param mode - Stream mode ('r' for read, 'w' for write)
+   * @param raw - Raw ArrayBuffer data or boolean flag for empty stream
+   * @returns BinStream instance
+   */
+  stream(path: string, mode: 'r' | 'w', raw?: ArrayBuffer | boolean): BinStream {
+    try {
+      if (raw !== undefined) {
+        if (raw === true) {
+          // Create empty writable stream
+          if (mode !== 'w') {
+            throw new StreamError('Cannot create empty stream in read mode', 'stream_creation');
+          }
+          return new BinStream(undefined, true);
+        } else if (raw instanceof ArrayBuffer) {
+          // Use provided ArrayBuffer
+          if (mode === 'r' && raw.byteLength === 0) {
+            throw new StreamError('Cannot read from empty ArrayBuffer', 'stream_creation');
+          }
+          return new BinStream(raw, mode === 'w');
+        }
+      }
+      
+      // For file path, we would need Node.js fs module
+      // For now, throw an error as we're focusing on raw buffer operations
+      throw new StreamError('File path operations not implemented. Use raw ArrayBuffer instead.', 'stream_creation');
+    } catch (error) {
+      if (error instanceof StreamError) {
+        throw error;
+      }
+      throw new StreamError(`Failed to create stream: ${error instanceof Error ? error.message : String(error)}`, 'stream_creation');
+    }
+  }
+
+  /**
+   * Creates a BinStream from various input types (private helper)
    */
   private createStream(path: string, mode: 'r' | 'w', raw?: ArrayBuffer | boolean): BinStream {
-    if (raw !== undefined) {
-      if (raw === true) {
-        // Create empty writable stream
-        return new BinStream(undefined, true);
-      } else if (raw instanceof ArrayBuffer) {
-        // Use provided ArrayBuffer
-        return new BinStream(raw, mode === 'w');
-      }
-    }
-    
-    // For file path, we would need Node.js fs module
-    // For now, throw an error as we're focusing on raw buffer operations
-    throw new Error('File path operations not implemented. Use raw ArrayBuffer instead.');
+    return this.stream(path, mode, raw);
   }
 
   /**
@@ -650,7 +683,7 @@ export class BIN {
    * @param raw - Raw ArrayBuffer data to read from
    */
   read(path: string, raw?: ArrayBuffer): void {
-    const bs = this.createStream(path, 'r', raw);
+    const bs = this.stream(path, 'r', raw);
     
     try {
       // Read header
@@ -668,7 +701,7 @@ export class BIN {
         bs.skip(8); // patch header
         const magic = bs.readString(4, 'utf-8');
         if (magic !== 'PROP') {
-          throw new Error(`Missing PROP after PTCH signature. Got: ${magic}`);
+          throw new StreamError(`Missing PROP after PTCH signature. Got: ${magic}`, 'read_header');
         }
       }
       
@@ -699,8 +732,8 @@ export class BIN {
         // Try to read as new BIN format
         this.entries = [];
         for (let entryId = 0; entryId < entryCount; entryId++) {
-          const entry = new BINEntry();
-          entry.type = hashToHex(entryTypes[entryId]);
+          const typeHash = hashToHex(entryTypes[entryId]);
+          const entry = new BINEntry(undefined, typeHash);
           bs.skip(4); // size
           entry.hash = hashToHex(bs.readU32() as number);
           const fieldCount = bs.readU16() as number;
@@ -718,8 +751,8 @@ export class BIN {
           
           this.entries = [];
           for (let entryId = 0; entryId < entryCount; entryId++) {
-            const entry = new BINEntry();
-            entry.type = hashToHex(entryTypes[entryId]);
+            const typeHash = hashToHex(entryTypes[entryId]);
+            const entry = new BINEntry(undefined, typeHash);
             bs.skip(4); // size
             entry.hash = hashToHex(bs.readU32() as number);
             const fieldCount = bs.readU16() as number;
@@ -751,8 +784,14 @@ export class BIN {
           this.patches.push(patch);
         }
       }
+    } catch (error) {
+      if (error instanceof WrongFileSignatureError || error instanceof UnsupportedFileVersionError || error instanceof StreamError) {
+        throw error;
+      }
+      throw new StreamError(`Failed to read BIN file: ${error instanceof Error ? error.message : String(error)}`, 'read');
     } finally {
-      // Clean up if needed
+      // Stream cleanup would go here if needed
+      // For now, BinStream doesn't require explicit cleanup
     }
   }
 
@@ -763,76 +802,83 @@ export class BIN {
    * @returns ArrayBuffer if raw=true, otherwise void
    */
   write(path: string, raw?: boolean | ArrayBuffer): ArrayBuffer | void {
-    const bs = this.createStream(path, 'w', raw === undefined ? true : raw);
+    const bs = this.stream(path, 'w', raw === undefined ? true : raw);
     
-    // Store size offsets for later writing
-    (bs as any).sizeOffsets = [];
-    
-    // Write header
-    if (this.isPatch) {
-      bs.writeString('PTCH', 4, 'utf-8');
-      bs.writeU32(1, 0); // patch header
-    }
-    bs.writeString('PROP', 4, 'utf-8');
-    bs.writeU32(3); // version
-    
-    // Write links
-    bs.writeU32(this.links.length);
-    for (const link of this.links) {
-      bs.writeStringSized16(link, 'utf-8');
-    }
-    
-    // Write entry types + entries
-    bs.writeU32(this.entries.length);
-    for (const entry of this.entries) {
-      bs.writeU32(nameOrHexToHash(entry.type!));
-    }
-    
-    for (const entry of this.entries) {
-      const returnOffset = bs.tell();
-      bs.writeU32(0); // size placeholder
-      let entrySize = 4 + 2; // hash + field count
+    try {
+      // Store size offsets for later writing
+      (bs as any).sizeOffsets = [];
       
-      bs.writeU32(nameOrHexToHash(entry.hash!));
-      bs.writeU16(entry.data!.length);
-      for (const field of entry.data!) {
-        entrySize += BINHelper.writeField(bs, field, true);
+      // Write header
+      if (this.isPatch) {
+        bs.writeString('PTCH', 4, 'utf-8');
+        bs.writeU32(1, 0); // patch header
       }
-      (bs as any).sizeOffsets.push([returnOffset, entrySize]);
-    }
-    
-    // Write patches
-    if (this.isPatch) {
-      bs.writeU32(this.patches.length);
-      for (const patch of this.patches) {
-        bs.writeU32(nameOrHexToHash(patch.hash!));
-        
+      bs.writeString('PROP', 4, 'utf-8');
+      bs.writeU32(3); // version
+      
+      // Write links
+      bs.writeU32(this.links.length);
+      for (const link of this.links) {
+        bs.writeStringSized16(link, 'utf-8');
+      }
+      
+      // Write entry types + entries
+      bs.writeU32(this.entries.length);
+      for (const entry of this.entries) {
+        bs.writeU32(nameOrHexToHash(entry.type!));
+      }
+      
+      for (const entry of this.entries) {
         const returnOffset = bs.tell();
         bs.writeU32(0); // size placeholder
-        let patchSize = 1 + 2 + new TextEncoder().encode(patch.path!).length;
+        let entrySize = 4 + 2; // hash + field count
         
-        bs.writeU8(patch.type!);
-        bs.writeStringSized16(patch.path!, 'utf-8');
-        patchSize += BINHelper.writeValue(bs, patch.data, patch.type!, false);
-        (bs as any).sizeOffsets.push([returnOffset, patchSize]);
+        bs.writeU32(nameOrHexToHash(entry.hash!));
+        bs.writeU16(entry.data!.length);
+        for (const field of entry.data!) {
+          entrySize += BINHelper.writeField(bs, field, true);
+        }
+        (bs as any).sizeOffsets.push([returnOffset, entrySize]);
       }
+      
+      // Write patches
+      if (this.isPatch) {
+        bs.writeU32(this.patches.length);
+        for (const patch of this.patches) {
+          bs.writeU32(nameOrHexToHash(patch.hash!));
+          
+          const returnOffset = bs.tell();
+          bs.writeU32(0); // size placeholder
+          let patchSize = 1 + 2 + new TextEncoder().encode(patch.path!).length;
+          
+          bs.writeU8(patch.type!);
+          bs.writeStringSized16(patch.path!, 'utf-8');
+          patchSize += BINHelper.writeValue(bs, patch.data, patch.type!, false);
+          (bs as any).sizeOffsets.push([returnOffset, patchSize]);
+        }
+      }
+      
+      // Write all the sizes
+      for (const [offset, size] of (bs as any).sizeOffsets) {
+        const currentPos = bs.tell();
+        bs.seek(offset);
+        bs.writeU32(size);
+        bs.seek(currentPos);
+      }
+      
+      if (raw === true) {
+        return bs.getUsedBuffer();
+      }
+      
+      // For file writing, we would need Node.js fs module
+      // For now, just return the buffer
+      return bs.getUsedBuffer();
+    } catch (error) {
+      throw new StreamError(`Failed to write BIN file: ${error instanceof Error ? error.message : String(error)}`, 'write');
+    } finally {
+      // Stream cleanup would go here if needed
+      // For now, BinStream doesn't require explicit cleanup
     }
-    
-    // Write all the sizes
-    for (const [offset, size] of (bs as any).sizeOffsets) {
-      const currentPos = bs.tell();
-      bs.seek(offset);
-      bs.writeU32(size);
-      bs.seek(currentPos);
-    }
-    
-    if (raw === true) {
-      return bs.getBuffer();
-    }
-    
-    // For file writing, we would need Node.js fs module
-    // For now, just return the buffer
-    return bs.getBuffer();
   }
 
   /**

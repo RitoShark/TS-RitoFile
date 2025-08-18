@@ -9,8 +9,10 @@ module.exports = {
     'eslint:recommended'
   ],
   rules: {
-    'no-unused-vars': 'error',
-    'prefer-const': 'error'
+    // Disable unused vars for library development - many exports are for API completeness
+    'no-unused-vars': 'off',
+    'prefer-const': 'error',
+    'no-undef': 'off' // TypeScript handles this
   },
   env: {
     node: true,

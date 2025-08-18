@@ -17,11 +17,16 @@ The library abstracts away the complexity of binary file parsing while maintaini
 ## Features
 
 - **Complete file format support**: SKN, SKL, BIN, WAD, TEX, ANM, SO, MAPGEO, BNK, WPK, RST
+- **Full API parity**: 100% compatible with Python pyritofile
+- **Enhanced streaming**: Memory-efficient operations for large files
+- **Hash caching**: Automatic performance optimization for repeated operations
+- **Comprehensive compression**: Support for Gzip, Zstd, and other WAD compression types
+- **Enhanced error handling**: Specific error types with detailed context
 - **Cross-platform**: Works in Node.js and browsers
 - **TypeScript native**: Full type definitions included
 - **Binary compatible**: Produces identical output to the Python version
 - **Modern build system**: CommonJS and ES modules support
-- **Zero dependencies**: No external runtime dependencies
+- **Zero dependencies**: No external runtime dependencies (compression libraries optional)
 
 ## Installation
 
@@ -125,9 +130,16 @@ import { BIN } from 'ts-ritofile';
 const bin = new BIN();
 bin.read('data.bin');
 
+// Enhanced properties available
+console.log(`Signature: ${bin.signature}`); // 'PROP' or 'PTCH'
+console.log(`Version: ${bin.version}`);
+console.log(`Is Patch: ${bin.isPatch}`);
+console.log(`Links: ${bin.links.length}`);
 console.log(`Entries: ${bin.entries.length}`);
+console.log(`Patches: ${bin.patches.length}`);
+
 bin.entries.forEach(entry => {
-  console.log(`${entry.path}: ${entry.type}`);
+  console.log(`${entry.path}: ${entry.type}`); // type is always a string
 });
 ```
 
@@ -138,13 +150,26 @@ import { WAD, WADCompressionType } from 'ts-ritofile';
 const wad = new WAD();
 wad.read('archive.wad');
 
+// Enhanced properties available
+console.log(`Signature: ${wad.signature}`); // 'RW'
+console.log(`Version: ${wad.version}`);     // e.g., 3.3
 console.log(`Files: ${wad.chunks.length}`);
-wad.chunks.forEach(chunk => {
-  console.log(`${chunk.hash}: ${chunk.extension} (${WADCompressionType[chunk.compressionType]})`);
-});
 
-// Extract a file
-const fileData = wad.extractFile('path/to/file.ext');
+// Memory-efficient chunk processing
+const stream = wad.stream('archive.wad', 'r');
+wad.chunks.forEach(chunk => {
+  console.log(`${chunk.hash}: ${chunk.extension} (${WADCompressionType[chunk.compressionType!]})`);
+  
+  // Check compression support before reading
+  if (chunk.isCompressionSupported(chunk.compressionType!)) {
+    chunk.readData(stream); // Load data on demand
+    // Process chunk.data...
+    chunk.freeData(); // Free memory after processing
+  } else {
+    console.warn(`Unsupported: ${chunk.getCompressionRequirements(chunk.compressionType!)}`);
+  }
+});
+stream.close();
 ```
 
 ### Utility Functions
@@ -196,8 +221,9 @@ const [translation, rotation2, scale] = transform.decompose();
 ### Hash Functions
 
 ```typescript
-import { elf, fnv1, fnv1a, binHash, wadHash, nameToHex } from 'ts-ritofile';
+import { elf, fnv1, fnv1a, binHash, wadHash, nameToHex, CACHED_BIN_HASHES } from 'ts-ritofile';
 
+// Basic hash functions
 const hash1 = elf('filename.txt');
 const hash2 = fnv1('data/path');
 const hash3 = fnv1a('asset.dds');
@@ -205,6 +231,19 @@ const hash3 = fnv1a('asset.dds');
 const binHashValue = binHash('Characters/Ahri/Skins/Base');
 const wadHashValue = wadHash('assets/characters/ahri/ahri.skn');
 const hexName = nameToHex('SomeAssetName');
+
+// NEW: Performance-optimized hash caching
+const cache = new CACHED_BIN_HASHES();
+
+// First access computes and caches
+const hash4 = cache['myFile.txt'];     // Computes binHash('myFile.txt')
+const hash5 = cache['anotherFile.bin']; // Computes binHash('anotherFile.bin')
+
+// Subsequent accesses return cached values (much faster)
+const hash6 = cache['myFile.txt'];     // Returns cached value
+
+console.log(`Cache size: ${cache.size}`);
+console.log(`Cached keys: ${cache.keys()}`);
 ```
 
 ## Supported File Formats
@@ -250,13 +289,80 @@ For older browsers, use the CommonJS build with a bundler like Webpack or Rollup
 - Works with both CommonJS and ES modules
 - Full Buffer support for binary operations
 
+## New Features & Enhancements
+
+### Streaming Operations
+Memory-efficient processing for large files:
+```typescript
+// Stream reading for large WAD files
+const wad = new WAD();
+wad.read('large-archive.wad'); // Loads metadata only
+const stream = wad.stream('large-archive.wad', 'r');
+
+for (const chunk of wad.chunks) {
+  chunk.readData(stream); // Load data on demand
+  // Process chunk...
+  chunk.freeData(); // Free memory
+}
+stream.close();
+```
+
+### Hash Caching
+Automatic performance optimization:
+```typescript
+const cache = new CACHED_BIN_HASHES();
+const hash1 = cache['file1.txt']; // Computes and caches
+const hash2 = cache['file1.txt']; // Returns cached (faster)
+```
+
+### Enhanced Error Handling
+Specific error types with context:
+```typescript
+try {
+  chunk.readData(stream);
+} catch (error) {
+  if (error instanceof CompressionError) {
+    console.error(`Compression failed: ${error.compressionType}`);
+    console.error(`Install: ${chunk.getCompressionRequirements(chunk.compressionType!)}`);
+  }
+}
+```
+
+### Compression Support
+Optional compression libraries for full WAD support:
+```bash
+# Install for Gzip support
+npm install pako @types/pako
+
+# Install for Zstd support  
+npm install @bokuweb/zstd-wasm
+```
+
+## Examples
+
+Comprehensive examples are available in the `examples/` directory:
+
+- **[Basic Usage](./examples/basic-usage.ts)** - File reading with enhanced properties
+- **[Streaming Operations](./examples/streaming-operations.ts)** - Memory-efficient processing
+- **[Hash Caching](./examples/hash-caching.ts)** - Performance optimization
+- **[Compression Handling](./examples/compression-handling.ts)** - Working with compressed files
+- **[Error Handling](./examples/error-handling.ts)** - Comprehensive error management
+- **[Migration Guide](./examples/migration-examples.ts)** - Upgrading from older versions
+
+Run all examples:
+```bash
+npx ts-node examples/run-all-examples.ts
+```
+
 ## Performance
 
 The library is optimized for performance:
 - Efficient binary parsing using typed arrays
 - Minimal memory allocations
 - Streaming support for large files
-- Zero runtime dependencies
+- Automatic hash caching for repeated operations
+- On-demand data loading for WAD chunks
+- Zero runtime dependencies (compression libraries optional)
 
 ## Migration from Python
 

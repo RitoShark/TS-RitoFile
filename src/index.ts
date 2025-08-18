@@ -325,16 +325,36 @@ export class PRFEncoder {
   /**
    * Convert an object to JSON with custom encoding
    * @param obj Object to encode
+   * @param visited Set to track visited objects for circular reference detection
    * @returns JSON-serializable object
    */
-  static encode(obj: any): any {
+  static encode(obj: any, visited: WeakSet<object> = new WeakSet()): any {
     if (obj === null || obj === undefined) {
       return obj;
     }
 
+    // Handle primitive types early
+    if (typeof obj !== 'object') {
+      return obj;
+    }
+
+    // Circular reference detection
+    if (visited.has(obj)) {
+      throw new Error('Converting circular structure to JSON');
+    }
+
     // Handle objects with __json__ method (Python equivalent of toJSON)
-    if (typeof obj === 'object' && typeof obj.toJSON === 'function') {
-      return PRFEncoder.encode(obj.toJSON());
+    if (typeof obj.toJSON === 'function') {
+      // Add to visited set before calling toJSON to detect circular references
+      visited.add(obj);
+      try {
+        const result = PRFEncoder.encode(obj.toJSON(), visited);
+        visited.delete(obj);
+        return result;
+      } catch (error) {
+        visited.delete(obj);
+        throw error;
+      }
     }
 
     // Handle ArrayBuffer and typed arrays as hex strings with spaces and uppercase
@@ -352,22 +372,33 @@ export class PRFEncoder {
       return Array.from(uint8Array, byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ');
     }
 
-    // Handle arrays
-    if (Array.isArray(obj)) {
-      return obj.map(item => PRFEncoder.encode(item));
-    }
+    // Add to visited set for complex objects
+    visited.add(obj);
 
-    // Handle plain objects
-    if (typeof obj === 'object' && obj.constructor === Object) {
-      const result: Record<string, any> = {};
-      for (const [key, value] of Object.entries(obj)) {
-        result[key] = PRFEncoder.encode(value);
+    try {
+      // Handle arrays
+      if (Array.isArray(obj)) {
+        const result = obj.map(item => PRFEncoder.encode(item, visited));
+        visited.delete(obj);
+        return result;
       }
-      return result;
-    }
 
-    // Handle primitive types
-    return obj;
+      // Handle plain objects and class instances
+      if (typeof obj === 'object') {
+        const result: Record<string, any> = {};
+        for (const [key, value] of Object.entries(obj)) {
+          result[key] = PRFEncoder.encode(value, visited);
+        }
+        visited.delete(obj);
+        return result;
+      }
+
+      visited.delete(obj);
+      return obj;
+    } catch (error) {
+      visited.delete(obj);
+      throw error;
+    }
   }
 }
 
