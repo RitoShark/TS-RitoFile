@@ -1,21 +1,11 @@
-// BNK file format handler
 import { BinStream } from '../stream';
 
-/**
- * Helper class for BNK file operations
- */
-export class BNKHelper {
-  /**
-   * Skip initialization parameters - matches Python skip_init_params
-   */
+class BNKHelper {
   static skip_init_params(bs: BinStream): void {
     bs.pad(bs.read_u8()[0] * 5);
     bs.pad(bs.read_u8()[0] * 9);
   }
 
-  /**
-   * Skip position parameters - matches Python skip_pos_params
-   */
   static skip_pos_params(bs: BinStream, bkhd_version: number): void {
     const [pos_bits] = bs.read_u8();
     const has_pos = pos_bits & 1;
@@ -51,68 +41,53 @@ export class BNKHelper {
     }
   }
 
-  /**
-   * Skip auxiliary parameters
-   */
-  static skipAux(bs: BinStream): void {
-    const hasAux = (bs.readU8() as number >> 3) & 1;
-    if (hasAux) bs.skip(16);
-    bs.skip(6);
-    bs.skip(3 * (bs.readU8() as number));
-
-    const auxCount = bs.readU8() as number;
-    for (let i = 0; i < auxCount; i++) {
-      bs.skip(5);
-      bs.skip(8 * (bs.readU8() as number));
+  static skip_aux(bs: BinStream): void {
+    const [has_aux_bits] = bs.read_u8();
+    const has_aux = (has_aux_bits >> 3) & 1;
+    if (has_aux) bs.pad(16);
+    bs.pad(6);
+    bs.pad(3 * bs.read_u8()[0]);
+    const aux_count = bs.read_u8()[0];
+    for (let i = 0; i < aux_count; i++) {
+      bs.pad(5);
+      bs.pad(8 * bs.read_u8()[0]);
     }
   }
 
-  /**
-   * Skip RTPC parameters
-   */
-  static skipRtpc(bs: BinStream, bkhdVersion: number): void {
-    const rtpcCount = bs.readU16() as number;
-    for (let i = 0; i < rtpcCount; i++) {
-      bs.skip(bkhdVersion <= 89 ? 13 : 12);
-      bs.skip(12 * (bs.readU16() as number));
+  static skip_rtpc(bs: BinStream, bkhd_version: number): void {
+    const [rtpc_count] = bs.read_u16();
+    for (let i = 0; i < rtpc_count; i++) {
+      bs.pad(bkhd_version <= 89 ? 13 : 12);
+      bs.pad(12 * bs.read_u16()[0]);
     }
   }
 
-  /**
-   * Skip base parameters and return parent ID
-   */
-  static skipBaseParams(bs: BinStream, bkhdVersion: number): number {
-    bs.skip(1);
-    const fxCount = bs.readU8() as number;
-    bs.skip(5 + (fxCount !== 0 ? 1 : 0) - (bkhdVersion <= 89 ? 1 : 0) + (fxCount * 7));
+  static skip_base_params(bs: BinStream, bkhd_version: number): number {
+    bs.pad(1);
+    const [fx_count] = bs.read_u8();
+    bs.pad(5 + (fx_count !== 0 ? 1 : 0) - (bkhd_version <= 89 ? 1 : 0) + (fx_count * 7));
 
-    const parentId = bs.readU32() as number;
+    const [parent_id] = bs.read_u32();
 
-    bs.skip(bkhdVersion <= 89 ? 2 : 1);
-    BNKHelper.skipInitParams(bs);
-    BNKHelper.skipPosParams(bs, bkhdVersion);
-    BNKHelper.skipAux(bs);
-    BNKHelper.skipRtpc(bs, bkhdVersion);
+    bs.pad(bkhd_version <= 89 ? 2 : 1);
+    BNKHelper.skip_init_params(bs);
+    BNKHelper.skip_pos_params(bs, bkhd_version);
+    BNKHelper.skip_aux(bs);
+    BNKHelper.skip_rtpc(bs, bkhd_version);
 
-    return parentId;
+    return parent_id;
   }
 
-  /**
-   * Skip clip automation
-   */
-  static skipClipAutomation(bs: BinStream): void {
-    const count = bs.readU32() as number;
+  static skip_clip_automation(bs: BinStream): void {
+    const [count] = bs.read_u32();
     for (let i = 0; i < count; i++) {
-      bs.skip(8);
-      bs.skip(12 * (bs.readU32() as number));
+      bs.pad(8);
+      bs.pad(12 * bs.read_u32()[0]);
     }
   }
 }
 
-/**
- * BNK object types
- */
-export enum BNKObjectType {
+enum BNKObjectType {
   Settings = 1,
   Sound = 2,
   Action = 3,
@@ -134,17 +109,19 @@ export enum BNKObjectType {
   AuxiliaryBus = 19
 }
 
-/**
- * BNK object data
- */
-export class BNKObjectData {
+// Helper function to get enum name for __json__ method
+function getBNKObjectTypeName(value: BNKObjectType): string {
+  return BNKObjectType[value] || 'Unknown';
+}
+
+class BNKObjectData {
   [key: string]: any;
 
   constructor() {
     // Dynamic properties will be added based on object type
   }
 
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     const result: Record<string, any> = {};
     for (const key in this) {
       if (Object.prototype.hasOwnProperty.call(this, key)) {
@@ -155,10 +132,8 @@ export class BNKObjectData {
   }
 }
 
-/**
- * BNK object (HIRC)
- */
-export class BNKObject {
+class BNKObject {
+  // hirc
   id?: number;
   type?: BNKObjectType;
   size?: number;
@@ -171,7 +146,7 @@ export class BNKObject {
     this.data = data;
   }
 
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       id: this.id,
       type: this.type,
@@ -181,10 +156,8 @@ export class BNKObject {
   }
 }
 
-/**
- * BNK WEM file entry (DIDX)
- */
-export class BNKWem {
+class BNKWem {
+  // didx
   id?: number;
   offset?: number;
   size?: number;
@@ -195,7 +168,7 @@ export class BNKWem {
     this.size = size;
   }
 
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       id: this.id,
       offset: this.offset,
@@ -204,17 +177,14 @@ export class BNKWem {
   }
 }
 
-/**
- * BNK section data
- */
-export class BNKSectionData {
+class BNKSectionData {
   [key: string]: any;
 
   constructor() {
     // Dynamic properties will be added based on section type
   }
 
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     const result: Record<string, any> = {};
     for (const key in this) {
       if (Object.prototype.hasOwnProperty.call(this, key)) {
@@ -225,21 +195,18 @@ export class BNKSectionData {
   }
 }
 
-/**
- * BNK section
- */
-export class BNKSection {
+class BNKSection {
   signature?: string;
   size?: number;
-  data?: BNKSectionData | Uint8Array;
+  data?: BNKSectionData | ArrayBuffer;
 
-  constructor(signature?: string, size?: number, data?: BNKSectionData | Uint8Array) {
+  constructor(signature?: string, size?: number, data?: BNKSectionData | ArrayBuffer) {
     this.signature = signature;
     this.size = size;
     this.data = data;
   }
 
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       signature: this.signature,
       size: this.size,
@@ -248,276 +215,271 @@ export class BNKSection {
   }
 }
 
-/**
- * BNK file format handler
- */
-export class BNK {
+class BNK {
   bkhd?: BNKSectionData;
   didx?: BNKSectionData;
   data?: BNKSectionData;
   hirc?: BNKSectionData;
-  unknownSections?: BNKSection[];
+  unknown_sections?: BNKSection[];
 
   constructor(
     bkhd?: BNKSectionData,
     didx?: BNKSectionData,
     data?: BNKSectionData,
     hirc?: BNKSectionData,
-    unknownSections?: BNKSection[]
+    unknown_sections?: BNKSection[]
   ) {
     this.bkhd = bkhd;
     this.didx = didx;
     this.data = data;
     this.hirc = hirc;
-    this.unknownSections = unknownSections;
+    this.unknown_sections = unknown_sections;
   }
 
-  /**
-   * Reads BNK data from a file or raw buffer
-   * @param path - File path (ignored if raw is provided)
-   * @param raw - Raw buffer data to read from
-   */
-  read(path: string, raw?: ArrayBuffer): void {
-    const bs = new BinStream(raw);
-    this.unknownSections = [];
-
-    while (bs.tell() < bs.size()) {
-      const section = new BNKSection();
-      section.signature = bs.readString(4);
-      section.size = bs.readU32() as number;
-      section.data = new BNKSectionData();
-
-      if (section.signature === 'BKHD') {
-        // Bank header: data depends on version
-        this.bkhd = section.data as BNKSectionData;
-        const bkhd = this.bkhd;
-        const versionAndId = bs.readU32(2) as number[];
-        bkhd.version = versionAndId[0];
-        bkhd.id = versionAndId[1];
-        bkhd.unk = bs.read(section.size - 8);
-      } else if (section.signature === 'DIDX') {
-        // Data index: contains list of WEMs (id, offset, size)
-        this.didx = section.data as BNKSectionData;
-        const didx = this.didx;
-        const wemCount = Math.floor(section.size / 12);
-        didx.wems = [];
-
-        for (let i = 0; i < wemCount; i++) {
-          const wem = new BNKWem();
-          const wemData = bs.readU32(3) as number[];
-          wem.id = wemData[0];
-          wem.offset = wemData[1];
-          wem.size = wemData[2];
-          didx.wems.push(wem);
-        }
-      } else if (section.signature === 'DATA') {
-        // Data: all WEMs data, should just save start offset
-        this.data = section.data as BNKSectionData;
-        const data = this.data;
-        data.startOffset = bs.tell();
-        bs.skip(section.size);
-      } else if (section.signature === 'HIRC') {
-        // Hierarchy: contains list of Wwise objects
-        this.hirc = section.data as BNKSectionData;
-        const hirc = this.hirc;
-        const objectCount = bs.readU32() as number;
-        hirc.objects = [];
-
-        for (let i = 0; i < objectCount; i++) {
-          const obj = new BNKObject();
-          obj.type = bs.readU8() as BNKObjectType;
-          const objSizeAndId = bs.readU32(2) as number[];
-          obj.size = objSizeAndId[0];
-          obj.id = objSizeAndId[1];
-          obj.data = new BNKObjectData();
-
-          const objOffset = bs.tell();
-
-          if (obj.type === BNKObjectType.Sound) {
-            const sound = obj.data;
-            bs.skip(4);
-
-            if (this.bkhd!.version === 88) {
-              sound.streamType = bs.readU32() as number;
-            } else {
-              sound.streamType = bs.readU8() as number;
-            }
-
-            const soundData = bs.readU32(2) as number[];
-            sound.wemId = soundData[0];
-            sound.sourceId = soundData[1];
-
-            if (this.bkhd!.version === 88) {
-              bs.skip(7);
-            } else {
-              bs.skip(8);
-            }
-
-            sound.objectId = bs.readU32() as number;
-          } else if (obj.type === BNKObjectType.Action) {
-            const action = obj.data;
-            action.scope = bs.readU8() as number;
-            action.type = bs.readU8() as number;
-
-            if (action.type === 25) {
-              bs.skip(5);
-              BNKHelper.skipInitParams(bs);
-              const switchData = bs.readU32(2) as number[];
-              action.switchGroupId = switchData[0];
-              action.switchId = switchData[1];
-            } else {
-              action.objectId = bs.readU32() as number;
-            }
-          } else if (obj.type === BNKObjectType.Event) {
-            const event = obj.data;
-            let actionIdCount: number;
-
-            if (this.bkhd!.version === 58) {
-              actionIdCount = bs.readU32() as number;
-            } else {
-              actionIdCount = bs.readU8() as number;
-            }
-
-            event.actionIds = bs.readU32(actionIdCount) as number[];
-          } else if (obj.type === BNKObjectType.RandomOrSequenceContainer) {
-            const container = obj.data;
-            container.switchContainerId = BNKHelper.skipBaseParams(bs, this.bkhd!.version);
-            bs.skip(24);
-            const soundIdCount = bs.readU32() as number;
-            container.soundIds = bs.readU32(soundIdCount) as number[];
-          } else if (obj.type === BNKObjectType.MusicSegment || obj.type === BNKObjectType.MusicPlaylistContainer) {
-            const segment = obj.data;
-            bs.skip(4);
-            const segmentData = bs.readU32(2) as number[];
-            segment.musicSwitchId = segmentData[0];
-            segment.soundId = segmentData[1];
-            bs.skip(1);
-            BNKHelper.skipInitParams(bs);
-            BNKHelper.skipPosParams(bs, this.bkhd!.version);
-            BNKHelper.skipAux(bs);
-            BNKHelper.skipRtpc(bs, this.bkhd!.version);
-            const trackIdCount = bs.readU32() as number;
-            segment.musicTrackIds = bs.readU32(trackIdCount) as number[];
-          } else if (obj.type === BNKObjectType.MusicTrack) {
-            const track = obj.data;
-            bs.skip(1);
-            const trackDataCount = bs.readU32() as number;
-            bs.skip(14 * trackDataCount);
-            const playlistCount = bs.readU32() as number;
-            bs.skip(playlistCount * 44);
-            track.trackCount = bs.readU32() as number;
-            bs.skip(0 - 4 - playlistCount * 44);
-
-            track.wemIds = new Array(track.trackCount).fill(0);
-            for (let j = 0; j < playlistCount; j++) {
-              const playlistData = bs.readU32(3) as number[];
-              const trackIndex = playlistData[0];
-              const wemId = playlistData[1];
-              // const eventId = playlistData[2];
-
-              // Skip timing data
-              bs.readF64(4);
-              track.wemIds[trackIndex] = wemId;
-            }
-
-            bs.skip(4);
-            BNKHelper.skipClipAutomation(bs);
-            track.parentId = BNKHelper.skipBaseParams(bs, this.bkhd!.version);
-
-            if (bs.readU8() as number === 3) {
-              track.hasSwitchIds = true;
-              bs.skip(1);
-              track.switchGroupId = bs.readU32() as number;
-              bs.skip(8);
-              track.switchIds = bs.readU32(track.trackCount) as number[];
-            }
-          }
-
-          const objSize = bs.tell() - objOffset + 4;
-          if (objSize < obj.size) {
-            bs.skip(obj.size - objSize);
-          }
-
-          hirc.objects.push(obj);
-        }
-      } else {
-        // Unknown sections to read
-        const unknownData = new Uint8Array(section.size);
-        for (let i = 0; i < section.size; i++) {
-          unknownData[i] = bs.readU8() as number;
-        }
-        section.data = unknownData;
-        this.unknownSections.push(section);
-      }
-    }
-  }
-
-  /**
-   * Writes BNK data to a file or returns raw buffer
-   * @param path - File path (ignored if raw is true)
-   * @param wemDatas - Array of WEM data buffers
-   * @param raw - Whether to return raw buffer instead of writing to file
-   * @returns ArrayBuffer if raw is true, void otherwise
-   */
-  write(path: string, wemDatas: ArrayBuffer[] | Uint8Array[], raw?: boolean): ArrayBuffer | void {
-    const bs = new BinStream(undefined, true);
-
-    // Write BKHD
-    bs.writeCString('BKHD');
-    bs.writeU32(32, 134, 0);
-    const bkhdData = new Uint8Array([
-      0x3E, 0x5D, 0x70, 0x17, 0x00, 0x00, 0x00, 0x00,
-      0xFA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    ]);
-    bs.writeU8(...Array.from(bkhdData));
-
-    // Write DIDX
-    const wemDataOffsets: number[] = [];
-    bs.writeCString('DIDX');
-    bs.writeU32(this.didx!.wems.length * 12);
-
-    // Write WEM infos
-    for (let i = 0; i < this.didx!.wems.length; i++) {
-      const wem = this.didx!.wems[i];
-      wemDataOffsets.push(bs.tell() + 4);
-      wem.size = wemDatas[i] instanceof ArrayBuffer ? (wemDatas[i] as ArrayBuffer).byteLength : (wemDatas[i] as Uint8Array).length;
-      bs.writeU32(wem.id!, 0, wem.size);
-    }
-
-    // Write DATA
-    bs.writeCString('DATA');
-    const totalSize = this.didx!.wems.reduce((sum: number, wem: BNKWem) => sum + wem.size!, 0);
-    bs.writeU32(totalSize);
-
-    // WEM data - need to update offsets
-    const startOffset = bs.tell();
-    for (let i = 0; i < wemDatas.length; i++) {
-      const dataOffset = bs.tell();
-      const currentPos = bs.tell();
-      bs.seek(wemDataOffsets[i]);
-      bs.writeU32(dataOffset - startOffset);
-      bs.seek(currentPos);
-      const wemData = wemDatas[i] instanceof ArrayBuffer ? new Uint8Array(wemDatas[i] as ArrayBuffer) : wemDatas[i] as Uint8Array;
-      bs.writeU8(...Array.from(wemData));
-    }
-
-    if (raw) {
-      return bs.getBuffer();
-    }
-    // File writing would be handled by the caller
-  }
-
-  /**
-   * Converts the BNK to a JSON representation
-   */
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       bkhd: this.bkhd,
       didx: this.didx,
       data: this.data,
       hirc: this.hirc,
-      unknownSections: this.unknownSections
+      unknown_sections: this.unknown_sections
     };
   }
+
+  stream(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
+    if (raw !== undefined && raw !== null) {
+      if (raw === true) {  // the bool True value
+        return new BinStream(undefined, mode === 'wb');
+      } else {
+        return new BinStream(raw as ArrayBuffer, mode === 'wb');
+      }
+    }
+    // In a real implementation, this would open a file
+    // For now, we'll create an empty stream for write mode
+    return new BinStream(undefined, mode === 'wb');
+  }
+
+  read(path: string | ArrayBuffer, raw?: ArrayBuffer): void {
+    let bs: BinStream;
+    if (typeof path === 'string') {
+      bs = this.stream(path, 'rb', raw);
+    } else {
+      bs = new BinStream(path);
+    }
+
+    this.unknown_sections = [];
+    while (bs.tell() < bs.end()) {
+      const section = new BNKSection();
+      const [signature] = bs.read_s(4);
+      section.signature = signature;
+      const [size] = bs.read_u32();
+      section.size = size;
+      section.data = new BNKSectionData();
+
+      if (section.signature === 'BKHD') {
+        // bank header: data is depend of version
+        this.bkhd = section.data as BNKSectionData;
+        const bkhd = this.bkhd;
+        const [version, id] = bs.read_u32(2);
+        bkhd.version = version;
+        bkhd.id = id;
+        bkhd.unk = bs.read(section.size - 8);
+      } else if (section.signature === 'DIDX') {
+        // data index: contains list of wems(id, offset, size)
+        this.didx = section.data as BNKSectionData;
+        const didx = this.didx;
+        const wem_count = Math.floor(section.size / 12);
+        didx.wems = [];
+        for (let i = 0; i < wem_count; i++) {
+          const wem = new BNKWem();
+          const [id, offset, size] = bs.read_u32(3);
+          wem.id = id;
+          wem.offset = offset;
+          wem.size = size;
+          didx.wems.push(wem);
+        }
+      } else if (section.signature === 'DATA') {
+        // data: all wems data, should just save start offset
+        this.data = section.data as BNKSectionData;
+        const data = this.data;
+        data.start_offset = bs.tell();
+        bs.pad(section.size);
+      } else if (section.signature === 'HIRC') {
+        // hierarchy: contains list of wwise objects
+        this.hirc = section.data as BNKSectionData;
+        const hirc = this.hirc;
+        const [object_count] = bs.read_u32();
+        hirc.objects = [];
+        for (let i = 0; i < object_count; i++) {
+          const obj = new BNKObject();
+          obj.type = bs.read_u8()[0] as BNKObjectType;
+          const [size, id] = bs.read_u32(2);
+          obj.size = size;
+          obj.id = id;
+          obj.data = new BNKObjectData();
+          const obj_offset = bs.tell();
+
+          if (obj.type === BNKObjectType.Sound) {
+            const sound = obj.data;
+            bs.pad(4);
+            if (this.bkhd!.version === 88) {
+              const [stream_type] = bs.read_u32();
+              sound.stream_type = stream_type;
+            } else {
+              const [stream_type] = bs.read_u8();
+              sound.stream_type = stream_type;
+            }
+            const [wem_id, source_id] = bs.read_u32(2);
+            sound.wem_id = wem_id;
+            sound.source_id = source_id;
+            if (this.bkhd!.version === 88) {
+              bs.pad(7);
+            } else {
+              bs.pad(8);
+            }
+            const [object_id] = bs.read_u32();
+            sound.object_id = object_id;
+          } else if (obj.type === BNKObjectType.Action) {
+            const action = obj.data;
+            const [scope] = bs.read_u8();
+            action.scope = scope;
+            const [type] = bs.read_u8();
+            action.type = type;
+            if (action.type === 25) {
+              bs.pad(5);
+              BNKHelper.skip_init_params(bs);
+              const [switch_group_id, switch_id] = bs.read_u32(2);
+              action.switch_group_id = switch_group_id;
+              action.switch_id = switch_id;
+            } else {
+              const [object_id] = bs.read_u32();
+              action.object_id = object_id;
+            }
+          } else if (obj.type === BNKObjectType.Event) {
+            const event = obj.data;
+            let action_id_count: number;
+            if (this.bkhd!.version === 58) {
+              const [count] = bs.read_u32();
+              action_id_count = count;
+            } else {
+              const [count] = bs.read_u8();
+              action_id_count = count;
+            }
+            event.action_ids = bs.read_u32(action_id_count);
+          } else if (obj.type === BNKObjectType.RandomOrSequenceContainer) {
+            const container = obj.data;
+            container.switch_container_id = BNKHelper.skip_base_params(bs, this.bkhd!.version);
+            bs.pad(24);
+            const [sound_id_count] = bs.read_u32();
+            container.sound_ids = bs.read_u32(sound_id_count);
+          } else if (obj.type === BNKObjectType.MusicSegment || obj.type === BNKObjectType.MusicPlaylistContainer) {
+            const segment = obj.data;
+            bs.pad(4);
+            const [music_switch_id, sound_id] = bs.read_u32(2);
+            segment.music_switch_id = music_switch_id;
+            segment.sound_id = sound_id;
+            bs.pad(1);
+            BNKHelper.skip_init_params(bs);
+            BNKHelper.skip_pos_params(bs, this.bkhd!.version);
+            BNKHelper.skip_aux(bs);
+            BNKHelper.skip_rtpc(bs, this.bkhd!.version);
+            const [track_id_count] = bs.read_u32();
+            segment.music_track_ids = bs.read_u32(track_id_count);
+          } else if (obj.type === BNKObjectType.MusicTrack) {
+            const track = obj.data;
+            bs.pad(1);
+            const [track_data_count] = bs.read_u32();
+            bs.pad(14 * track_data_count);
+            const [playlist_count] = bs.read_u32();
+            bs.pad(playlist_count * 44);
+            const [track_count] = bs.read_u32();
+            track.track_count = track_count;
+            bs.pad(0 - 4 - playlist_count * 44);
+
+            track.wem_ids = new Array(track.track_count).fill(0);
+            for (let j = 0; j < playlist_count; j++) {
+              const [track_index, wem_id, event_id] = bs.read_u32(3);
+              const [play_at, begin_trim_offset, end_trim_offset, source_duration] = bs.read_f64(4);
+              track.wem_ids[track_index] = wem_id;
+            }
+            bs.pad(4);
+            BNKHelper.skip_clip_automation(bs);
+            track.parent_id = BNKHelper.skip_base_params(bs, this.bkhd!.version);
+            if (bs.read_u8()[0] === 3) {
+              track.has_switch_ids = true;
+              bs.pad(1);
+              const [switch_group_id] = bs.read_u32();
+              track.switch_group_id = switch_group_id;
+              bs.pad(4 + 4);
+              track.switch_ids = bs.read_u32(track.track_count);
+            }
+          }
+
+          const obj_size = bs.tell() - obj_offset + 4;
+          if (obj_size < obj.size) {
+            bs.pad(obj.size - obj_size);
+          }
+          hirc.objects.push(obj);
+        }
+      } else {
+        // unknown sections to read
+        section.data = bs.read(section.size);
+        this.unknown_sections.push(section);
+      }
+    }
+  }
+
+  write(path: string, wem_datas: ArrayBuffer[] | Uint8Array[], raw?: ArrayBuffer | boolean): ArrayBuffer | void {
+    const bs = this.stream(path, 'wb', raw);
+    
+    // write bkhd
+    // signature, size, version, id, unknown 24 bytes
+    bs.write_s('BKHD');
+    bs.write_u32(32, 134, 0);
+    const bkhd_data = new Uint8Array([
+      0x3E, 0x5D, 0x70, 0x17, 0x00, 0x00, 0x00, 0x00,
+      0xFA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    ]);
+    bs.write(bkhd_data.buffer);
+
+    // write didx
+    // signature, size
+    const wem_data_offsets: number[] = [];
+    bs.write_s('DIDX');
+    bs.write_u32(this.didx!.wems.length * 12);
+    // write wem infos
+    for (let i = 0; i < this.didx!.wems.length; i++) {
+      const wem = this.didx!.wems[i];
+      wem_data_offsets.push(bs.tell() + 4);
+      wem.size = wem_datas[i] instanceof ArrayBuffer ? 
+        (wem_datas[i] as ArrayBuffer).byteLength : 
+        (wem_datas[i] as Uint8Array).length;
+      bs.write_u32(wem.id!, 0, wem.size);
+    }
+
+    // write data
+    // signature, size
+    bs.write_s('DATA');
+    const total_size = this.didx!.wems.reduce((sum: number, wem: BNKWem) => sum + wem.size!, 0);
+    bs.write_u32(total_size);
+    // wem data - need to minus start offset
+    const start_offset = bs.tell();
+    for (let i = 0; i < wem_datas.length; i++) {
+      const data_offset = bs.tell();
+      bs.seek(wem_data_offsets[i]);
+      bs.write_u32(data_offset - start_offset);
+      bs.seek(data_offset);
+      if (wem_datas[i] instanceof ArrayBuffer) {
+        bs.write(wem_datas[i] as ArrayBuffer);
+      } else {
+        const wem_data = wem_datas[i] as Uint8Array;
+        bs.write(wem_data);
+      }
+    }
+
+    return raw ? bs.raw() : undefined;
+  }
 }
+
+export { BNKHelper, BNKObjectType, BNKObjectData, BNKObject, BNKWem, BNKSectionData, BNKSection, BNK };

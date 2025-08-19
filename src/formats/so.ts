@@ -1,13 +1,56 @@
 import { BinStream } from '../stream';
 import { Vector, BoundingBox } from '../structs';
+import { WrongFileSignatureError, UnsupportedFileVersionError } from '../errors';
 
 export enum SOFlag {
   HasVcp = 1,
   HasLocalOriginLocatorAndPivot = 2
 }
 
+// Helper function to convert SOFlag to JSON string matching Python behavior
+export function soFlagToJSON(flag: SOFlag): string {
+  switch (flag) {
+    case SOFlag.HasVcp:
+      return 'HasVcp';
+    case SOFlag.HasLocalOriginLocatorAndPivot:
+      return 'HasLocalOriginLocatorAndPivot';
+    default:
+      return String(flag);
+  }
+}
+
+/**
+ * Represents either a SCO or an SCB.
+ * 
+ * Fields:
+ * --------
+ *     `Optionals for SCO`:
+ *         `pivot`: Vector that represents the pivot of the SCO, because them does not store bones.
+ *     
+ *     `Optionals for SCB`:
+ *         `flags`: A SOFlag.
+ *         `version`: A float.
+ *         `vertex_type`: A integer that represents the vertex type.
+ *         `bounding_box`: BoundingBox that has a min and max vectors.
+ *         `colors`: A list of RGBA values, only created if the SCB vertex_type >= 1.
+ * 
+ *     `Shared`:
+ *         `material`: A string that represents the material name from the SO.
+ *         `name`: A string that represents the name of the SO.
+ *         `indices`: A list of integers that contains the vertices indices.
+ *         `positions`: A list of vertices Vector.
+ *         `central`: A Vector.
+ * 
+ * Methods:
+ * -------
+ *     `read_sco()`: Used to read any supported SCO file, it fills the fields of the instance.
+ *     `read_scb()`: Used to read any supported SCB file, it fills the fields of the instance.
+ *     `stream_sco()`: Used to manually write / read SCO files.
+ *     `stream_scb()`: Used to manually write / read SCB files.
+ *     `__json__()`: Returns a dict of every fields. {field: value of the field}.
+ */
 export class SO {
-  // Python __slots__ equivalent properties
+  // Python __slots__ equivalent properties using snake_case
   signature?: string;
   version?: number;
   flags?: SOFlag;
@@ -25,7 +68,7 @@ export class SO {
   constructor(
     signature?: string,
     version?: number,
-    flags?: SOFlag,
+    flags?: number,
     name?: string,
     central?: Vector,
     pivot?: Vector,
@@ -52,33 +95,22 @@ export class SO {
     this.colors = colors;
   }
 
-  toJSON(): Record<string, any> {
-    return {
-      signature: this.signature,
-      version: this.version,
-      flags: this.flags,
-      name: this.name,
-      central: this.central,
-      pivot: this.pivot,
-      bounding_box: this.bounding_box,
-      material: this.material,
-      vertex_type: this.vertex_type,
-      indices: this.indices,
-      positions: this.positions,
-      uvs: this.uvs,
-      colors: this.colors
-    };
+  __json__(): Record<string, any> {
+    const slots = [
+      'signature', 'version', 'flags', 'name',
+      'central', 'pivot', 'bounding_box', 'material', 'vertex_type',
+      'indices', 'positions', 'uvs', 'colors'
+    ];
+    const result: Record<string, any> = {};
+    for (const key of slots) {
+      result[key] = (this as any)[key];
+    }
+    return result;
   }
 
-  /**
-   * Stream method for consistent file I/O
-   * @param path - File path
-   * @param mode - File mode ('r', 'w', 'rb', 'wb')
-   * @param raw - Raw data or true for in-memory stream
-   */
   stream(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
     if (raw !== undefined) {
-      if (raw === true) {
+      if (raw === true) {  // the bool True value
         return new BinStream(undefined, true);
       } else {
         return new BinStream(raw as ArrayBuffer);
@@ -88,15 +120,9 @@ export class SO {
     throw new Error('File system operations not implemented - use raw parameter');
   }
 
-  /**
-   * Stream method for SCO files (text-based)
-   * @param path - File path
-   * @param mode - File mode ('r', 'w')
-   * @param raw - Raw string data or true for in-memory stream
-   */
   stream_sco(path: string, mode: string, raw?: string | ArrayBuffer | boolean): { readlines?: () => string[], write?: (data: string) => void, getvalue?: () => string } {
     if (raw !== undefined) {
-      if (raw === true) {
+      if (raw === true) {  // the bool True value
         let content = '';
         return {
           write: (data: string) => { content += data; },
@@ -113,15 +139,9 @@ export class SO {
     throw new Error('File system operations not implemented - use raw parameter');
   }
 
-  /**
-   * Stream method for SCB files (binary)
-   * @param path - File path
-   * @param mode - File mode ('rb', 'wb')
-   * @param raw - Raw binary data or true for in-memory stream
-   */
   stream_scb(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
     if (raw !== undefined) {
-      if (raw === true) {
+      if (raw === true) {  // the bool True value
         return new BinStream(undefined, true);
       } else {
         return new BinStream(raw as ArrayBuffer);
@@ -132,64 +152,72 @@ export class SO {
   }
 
   /**
-   * Read SCO file format (text-based) - matches Python read_sco exactly
-   * @param path - File path
-   * @param raw - Raw string data as ArrayBuffer
+   * Initialize the fields of SO, using SCO.
+   * 
+   * Parameters
+   * ------------
+   * `path`: Optional[str]
+   *     File path to read the SCO using an existing file that should work in `open(path)`.
+   * 
+   * `raw`: Optional[bytes]
+   *     None (`Default value`): Recommended if reading from an file in local memory.
+   *     bytes (`String encoded as ascii`): Reads SCO information from it.
+   * 
+   * Raises
+   * --------
+   * `WrongFileSignature.`
+   * `InvalidMethodUsage.`
    */
   read_sco(path: string, raw?: ArrayBuffer): void {
     const f = this.stream_sco(path, 'r', raw);
     const lines = f.readlines!();
+    const processedLines = lines.map(line => line.replace(/\n$/, ''));
 
-    this.signature = lines[0];
+    this.signature = processedLines[0];
     if (this.signature !== '[ObjectBegin]') {
-      throw new WrongFileSignatureError('SCO', path, this.signature);
+      throw new WrongFileSignatureError(
+        'SCO',
+        path,
+        this.signature
+      );
     }
 
-    let index = 1;
-    const len1234 = lines.length;
+    let index = 1;  // skip magic
+    const len1234 = processedLines.length;
     this.indices = [];
     this.positions = [];
     this.uvs = [];
-
+    
     while (index < len1234) {
-      const inp = lines[index].split(/\s+/);
-      if (inp.length === 0) {
+      const inp = processedLines[index].split(/\s+/);
+      if (inp.length === 0) {  // cant split, definitely not voldemort
         index++;
         continue;
       }
-
+      
       if (inp[0] === 'Name=') {
         this.name = inp[1];
       } else if (inp[0] === 'CentralPoint=') {
         this.central = new Vector(
-          parseFloat(inp[1]),
-          parseFloat(inp[2]),
-          parseFloat(inp[3])
-        );
+          parseFloat(inp[1]), parseFloat(inp[2]), parseFloat(inp[3]));
       } else if (inp[0] === 'PivotPoint=') {
         this.pivot = new Vector(
-          parseFloat(inp[1]),
-          parseFloat(inp[2]),
-          parseFloat(inp[3])
-        );
+          parseFloat(inp[1]), parseFloat(inp[2]), parseFloat(inp[3]));
       } else if (inp[0] === 'Verts=') {
         const vertex_count = parseInt(inp[1]);
         for (let i = index + 1; i < index + 1 + vertex_count; i++) {
-          const inp2 = lines[i].split(/\s+/);
+          const inp2 = processedLines[i].split(/\s+/);
           this.positions.push(new Vector(
-            parseFloat(inp2[0]),
-            parseFloat(inp2[1]),
-            parseFloat(inp2[2])
-          ));
+            parseFloat(inp2[0]), parseFloat(inp2[1]), parseFloat(inp2[2])));
         }
         index = index + vertex_count;
         continue;
       } else if (inp[0] === 'Faces=') {
         const face_count = parseInt(inp[1]);
         for (let i = index + 1; i < index + 1 + face_count; i++) {
-          const inp2 = lines[i].replace(/\t/g, ' ').split(/\s+/);
+          const inp2 = processedLines[i].replace(/\t/g, ' ').split(/\s+/);
 
-          // Skip bad faces
+          // skip bad faces
           const face = [parseInt(inp2[1]), parseInt(inp2[2]), parseInt(inp2[3])];
           if (face[0] === face[1] || face[1] === face[2] || face[2] === face[0]) {
             continue;
@@ -211,28 +239,25 @@ export class SO {
     }
   }
 
-  /**
-   * Write SCO file format (text-based) - matches Python write_sco exactly
-   * @param path - File path
-   * @param raw - If true, return string data instead of writing to file
-   * @returns string if raw is true, undefined otherwise
-   */
   write_sco(path: string, raw?: boolean): string | undefined {
     const f = this.stream_sco(path, 'w', raw);
     
-    f.write!('[ObjectBegin]\n');
-    f.write!(`Name= ${this.name}\n`);
-    f.write!(`CentralPoint= ${this.central!.x.toFixed(4)} ${this.central!.y.toFixed(4)} ${this.central!.z!.toFixed(4)}\n`);
-    
+    f.write!('[ObjectBegin]\n');  // magic
+    f.write!(`Name= ${this.name}\n`);  // name
+    // central
+    f.write!(
+      `CentralPoint= ${this.central!.x.toFixed(4)} ${this.central!.y.toFixed(4)} ${this.central!.z!.toFixed(4)}\n`);
+    // pivot
     if (this.pivot !== undefined) {
-      f.write!(`PivotPoint= ${this.pivot.x.toFixed(4)} ${this.pivot.y.toFixed(4)} ${this.pivot.z!.toFixed(4)}\n`);
+      f.write!(
+        `PivotPoint= ${this.pivot.x.toFixed(4)} ${this.pivot.y.toFixed(4)} ${this.pivot.z!.toFixed(4)}\n`);
     }
-    
+    // positions
     f.write!(`Verts= ${this.positions.length}\n`);
     for (const position of this.positions) {
       f.write!(`${position.x.toFixed(4)} ${position.y.toFixed(4)} ${position.z!.toFixed(4)}\n`);
     }
-    
+    // faces
     const face_count = Math.floor(this.indices.length / 3);
     f.write!(`Faces= ${face_count}\n`);
     for (let i = 0; i < face_count; i++) {
@@ -247,34 +272,54 @@ export class SO {
       f.write!(`${this.uvs[index + 2].x.toFixed(12)} ${this.uvs[index + 2].y.toFixed(12)}\n`);
     }
     f.write!('[ObjectEnd]');
-    
     return raw ? f.getvalue!() : undefined;
   }
 
   /**
-   * Read SCB file format (binary) - matches Python read_scb exactly
-   * @param path - File path
-   * @param raw - Raw binary data to parse
+   * Initialize the fields of SO, using a SCB.
+   * 
+   * Parameters
+   * ------------
+   * `path`: Optional[str]
+   *     File path to read the SCB using an existing file that should work in `open(path)`.
+   * 
+   * `raw`: Optional[bytes]
+   *     None (`Default value`): Recommended if reading from an file in local memory.
+   *     bytes: Reads SCB information from a bytes object.
+   * 
+   * Raises
+   * --------
+   * `WrongFileSignature.`
+   * `UnsupportedFileVersion.`
+   * `InvalidMethodUsage.`
    */
   read_scb(path: string, raw?: ArrayBuffer): void {
     const bs = this.stream_scb(path, 'rb', raw);
     
     this.signature = bs.read_s(8)[0];
     if (this.signature !== 'r3d2Mesh') {
-      throw new WrongFileSignatureError('SCB', path, this.signature);
+      throw new WrongFileSignatureError(
+        'SCB',
+        path,
+        this.signature
+      );
     }
 
     const [major, minor] = bs.read_u16(2);
     this.version = parseFloat(`${major}.${minor}`);
     if (![3, 2].includes(major) && minor !== 1) {
-      throw new UnsupportedFileVersionError('SCB', path, `${major}.${minor}`);
+      throw new UnsupportedFileVersionError(
+        'SCB',
+        path,
+        `${major}.${minor}`
+      );
     }
 
     this.name = bs.read_s_padded(128)[0];
     const [vertex_count, face_count, flags_value] = bs.read_u32(3);
     this.flags = flags_value as SOFlag;
 
-    // Bounding box
+    // bounding box
     this.bounding_box = [bs.read_vec3()[0], bs.read_vec3()[0]] as any;
 
     if (major === 3 && minor === 2) {
@@ -282,10 +327,12 @@ export class SO {
     }
 
     this.positions = bs.read_vec3(vertex_count);
-    if (this.vertex_type !== undefined && this.vertex_type >= 1) {
-      this.colors = [];
-      for (let i = 0; i < vertex_count; i++) {
-        this.colors.push(bs.read_u8(4));
+    if (this.vertex_type !== undefined) {
+      if (this.vertex_type >= 1) {
+        this.colors = [];
+        for (let i = 0; i < vertex_count; i++) {
+          this.colors.push(bs.read_u8(4));
+        }
       }
     }
 
@@ -311,12 +358,6 @@ export class SO {
     }
   }
 
-  /**
-   * Write SCB file format (binary) - matches Python write_scb exactly
-   * @param path - File path
-   * @param raw - If true, return ArrayBuffer instead of writing to file
-   * @returns ArrayBuffer if raw is true, undefined otherwise
-   */
   write_scb(path: string, raw?: boolean): ArrayBuffer | undefined {
     const get_bounding_box = (): [Vector, Vector] => {
       const min = new Vector(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
@@ -336,28 +377,25 @@ export class SO {
 
     const bs = this.stream_scb(path, 'wb', raw);
     
-    // Signature, version
+    // signature, version
     bs.write_s('r3d2Mesh');
     bs.write_u16(3, 2);
-    // Name but nothing is fine
+    // name but nothing is fine
     bs.write_s_padded('', 128);
-    // Position count, face count, flags
+    // position count, face count, flags
     const face_count = Math.floor(this.indices.length / 3);
     bs.write_u32(this.positions.length, face_count, this.flags!.valueOf());
-    bs.write_vec3(...get_bounding_box()); // Bounding box
-    bs.write_u32(0); // Vertex color
-    // Positions
+    bs.write_vec3(...get_bounding_box()); // bounding box
+    bs.write_u32(0); // vertex color
+    // positions
     bs.write_vec3(...this.positions);
-    // Central
+    // central
     bs.write_vec3(this.central!);
-    // Faces
+    // faces
     for (let i = 0; i < face_count; i++) {
       const index = i * 3;
       bs.write_u32(
-        this.indices[index],
-        this.indices[index + 1],
-        this.indices[index + 2]
-      );
+        this.indices[index], this.indices[index + 1], this.indices[index + 2]);
 
       bs.write_s_padded(this.material!, 64);
       // u u u, v v v
@@ -367,52 +405,8 @@ export class SO {
       );
     }
     
-    return raw ? bs.getBuffer() : undefined;
+    return raw ? bs.raw() : undefined;
   }
 
-  /**
-   * Read either SCO or SCB format based on file extension or content
-   * @param path - File path
-   * @param raw - Raw data (string for SCO, binary for SCB)
-   */
-  read(path: string, raw?: string | ArrayBuffer): void {
-    if (raw) {
-      if (typeof raw === 'string') {
-        this.read_sco(path, new TextEncoder().encode(raw).buffer);
-      } else {
-        this.read_scb(path, raw);
-      }
-    } else {
-      // Determine format by file extension
-      if (path.toLowerCase().endsWith('.sco')) {
-        this.read_sco(path);
-      } else if (path.toLowerCase().endsWith('.scb')) {
-        this.read_scb(path);
-      } else {
-        throw new Error('Cannot determine file format from extension. Use read_sco or read_scb directly.');
-      }
-    }
-  }
 
-  /**
-   * Write either SCO or SCB format based on file extension
-   * @param path - File path
-   * @param raw - If true, return data instead of writing to file
-   * @returns Data if raw is true, undefined otherwise
-   */
-  write(path: string, raw?: boolean): string | ArrayBuffer | undefined {
-    if (path.toLowerCase().endsWith('.sco')) {
-      return this.write_sco(path, raw);
-    } else if (path.toLowerCase().endsWith('.scb')) {
-      return this.write_scb(path, raw);
-    } else {
-      throw new Error('Cannot determine file format from extension. Use write_sco or write_scb directly.');
-    }
-  }
-
-  // Backward compatibility aliases
-  readSCO = this.read_sco;
-  writeSCO = this.write_sco;
-  readSCB = this.read_scb;
-  writeSCB = this.write_scb;
 }

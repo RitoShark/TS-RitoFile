@@ -1,223 +1,236 @@
 // RST file format handler
 import { BinStream } from '../stream';
-import { WrongFileSignatureError, UnsupportedFileVersionError } from '../errors';
+import { RSTError } from '../errors';
+
+// Import hash functions from hash.ts
+import { xxh3_64_string } from '../hash';
 
 /**
- * Simple hash function to replace xxhash (for basic compatibility)
- * This is a simplified implementation and may not match xxhash exactly
- */
-function simpleHash64(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash; // Convert to 32-bit integer
-  }
-  // Convert to positive number and extend to 64-bit range
-  return Math.abs(hash) * 0x100000000 + Math.abs(hash);
-}
-
-/**
- * RST file format handler
+ * RST file format handler matching Python rst.py exactly
  */
 export class RST {
   entries: Record<string, string> = {};
   version: number = 5;
-  hashBits: number = 38;
-  hasTrenc: boolean = false;
+  hash_bits: number = 38;
+  has_trenc: boolean = false;
   count: number = 0;
   hashtable: Record<string, string> = {};
 
   constructor(
     entries: Record<string, string> = {},
     version: number = 5,
-    hashBits: number = 38,
-    hasTrenc: boolean = false,
+    hash_bits: number = 38,
+    has_trenc: boolean = false,
     count: number = 0,
     hashtable: Record<string, string> = {}
   ) {
     this.entries = entries;
     this.version = version;
-    this.hashBits = hashBits;
-    this.hasTrenc = hasTrenc;
+    this.hash_bits = hash_bits;
+    this.has_trenc = has_trenc;
     this.count = count;
     this.hashtable = hashtable;
   }
 
   /**
-   * Reads RST data from a file or raw buffer
+   * JSON serialization matching Python __json__ method
+   */
+  __json__(): Record<string, any> {
+    return {
+      entries: this.entries,
+      version: this.version,
+      hash_bits: this.hash_bits,
+      has_trenc: this.has_trenc,
+      count: this.count,
+      hashtable: this.hashtable
+    };
+  }
+
+  /**
+   * Stream method matching Python exactly
+   */
+  stream(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
+    if (raw !== undefined) {
+      if (raw === true) {
+        return new BinStream(undefined, mode.includes('w'));
+      } else if (raw instanceof ArrayBuffer) {
+        return new BinStream(raw, mode.includes('w'));
+      }
+    }
+    // In browser environment, we can't open files directly
+    // This would be handled by the caller providing raw data
+    throw new Error('File operations not supported in browser environment. Use raw parameter.');
+  }
+
+  /**
+   * Reads RST data from a file or raw buffer - matches Python read method exactly
+   * Credits: https://github.com/CommunityDragon/CDTB/blob/master/cdtb/rstfile.py
    * @param path - File path (ignored if raw is provided)
    * @param raw - Raw buffer data to read from
    */
-  read(path: string, raw?: ArrayBuffer): void {
-    const bs = new BinStream(raw);
+  read(path: string | ArrayBuffer, raw?: ArrayBuffer): void {
+    let data: ArrayBuffer;
+    let actualPath: string;
+    
+    if (typeof path === 'string') {
+      data = raw || new ArrayBuffer(0);
+      actualPath = path;
+    } else {
+      data = path;
+      actualPath = '';
+    }
+
+    const bs = new BinStream(data);
 
     // Read magic and version
-    const magic = bs.readString(3);
-    this.version = bs.readU8() as number;
+    const [magic] = bs.read_s(3);
+    const [version] = bs.read_u8();
+    this.version = version;
 
     if (magic !== 'RST') {
-      throw new WrongFileSignatureError('RST', path, magic);
+      throw new RSTError(`pyRitoFile: invalid magic for RST file "${magic}"`);
     }
 
     if (this.version !== 5) {
-      throw new UnsupportedFileVersionError('RST', path, this.version);
+      throw new RSTError(`pyRitoFile: unsupported RST version "${this.version}"`);
     }
 
-    const hashMask = (1 << this.hashBits) - 1;
-    this.count = bs.readU64() as number; // Using U64 for count
+    const hash_mask = Math.pow(2, this.hash_bits) - 1;
+    const [count] = bs.read_ul();
+    this.count = count;
     const entries: Array<[number, number]> = [];
 
-    // Read entries - handle 64-bit values more carefully
+    // Read entries - what is this bro ;-;
     for (let i = 0; i < this.count; i++) {
-      // Read as two 32-bit values to avoid precision loss
-      const low = bs.readU32() as number;
-      const high = bs.readU32() as number;
-      
-      // Reconstruct the 64-bit value
-      const v = high * 0x100000000 + low;
-      
-      // Extract offset and hash
-      const offset = Math.floor(v / Math.pow(2, this.hashBits));
-      const hash = v % Math.pow(2, this.hashBits);
-      entries.push([offset, hash]);
+      const [v] = bs.read_ull();
+      const offset = Math.floor(v / Math.pow(2, this.hash_bits));  // Use division instead of bit shift for large values
+      const b_hash = v % Math.pow(2, this.hash_bits);
+      entries.push([offset, b_hash]);
     }
 
-    // Read remaining data
-    const remainingData = new Uint8Array(bs.remaining());
-    for (let i = 0; i < remainingData.length; i++) {
-      remainingData[i] = bs.readU8() as number;
-    }
-
-    // Process entries
+    // Read remaining data - equivalent to f.stream.read() in Python
+    const current_pos = bs.tell();
+    const remaining_data = bs.raw().slice(current_pos);
+    const data_bytes = new Uint8Array(remaining_data);
+    
     this.entries = {};
-    for (const [offset, bHash] of entries) {
+    for (const [offset, b_hash] of entries) {
       // Find null terminator
       let end = offset;
-      while (end < remainingData.length && remainingData[end] !== 0) {
+      while (end < data_bytes.length && data_bytes[end] !== 0) {
         end++;
       }
-
+      
       // Extract string
-      const textBytes = remainingData.slice(offset, end);
-      const text = new TextDecoder('utf-8').decode(textBytes);
-      this.entries[bHash.toString()] = text;
+      const text_bytes = data_bytes.slice(offset, end);
+      const text = new TextDecoder('utf-8').decode(text_bytes);
+      this.entries[b_hash.toString()] = text;
     }
   }
 
   /**
-   * Writes RST data to a file or returns raw buffer
-   * @param path - File path (ignored if raw is true)
-   * @param raw - Whether to return raw buffer instead of writing to file
+   * Writes RST data to a file or returns raw buffer - matches Python write method exactly
+   * @param path - File path (ignored if raw is provided)
+   * @param raw - Raw buffer data or boolean flag
    * @returns ArrayBuffer if raw is true, void otherwise
    */
-  write(path: string, raw?: boolean): ArrayBuffer | void {
+  async write(path: string, raw?: ArrayBuffer | boolean): Promise<ArrayBuffer | void> {
     const bs = new BinStream(undefined, true);
 
     // Write magic and version
-    bs.writeU8(0x52, 0x53, 0x54); // 'RST'
-    bs.writeU8(this.version);
-    bs.writeU64(Object.keys(this.entries).length);
+    bs.write_s('RST');
+    bs.write_u8(this.version);
+    bs.write_ul(Object.keys(this.entries).length);
 
-    const entriesOrder: Array<[number, string]> = [];
-    for (const [bHashStr, text] of Object.entries(this.entries)) {
-      let hashInt: number;
+    const entries_order: Array<[number, string]> = [];
+    
+    for (const [b_hash_str, text] of Object.entries(this.entries)) {
+      let hash_int: number;
       try {
-        hashInt = parseInt(bHashStr, 10);
+        hash_int = parseInt(b_hash_str, 10);
       } catch {
-        hashInt = simpleHash64(bHashStr.toLowerCase()) & ((1 << this.hashBits) - 1);
+        // Use xxh3_64 hash like Python
+        const hash_result = await xxh3_64_string(b_hash_str);
+        hash_int = hash_result % Math.pow(2, this.hash_bits);
       }
-      entriesOrder.push([hashInt, text]);
+      entries_order.push([hash_int, text]);
     }
 
-    const dataBlock: number[] = [];
-    let currentOffset = 0;
-    const entriesWithOffsets: Array<[number, number]> = [];
+    // Build data block first
+    const data_block: number[] = [];
+    let current_offset = 0;
+    const entries_with_offsets: Array<[number, number]> = [];
 
-    for (const [hashInt, text] of entriesOrder) {
-      const textBytes = new TextEncoder().encode(text + '\0');
-      entriesWithOffsets.push([hashInt, currentOffset]);
+    for (const [hash_int, text] of entries_order) {
+      // Encode text with null terminator - matching Python exactly
+      const text_bytes = new TextEncoder().encode(text + '\0');
+      entries_with_offsets.push([hash_int, current_offset]);
       
-      for (const byte of textBytes) {
-        dataBlock.push(byte);
+      for (const byte of text_bytes) {
+        data_block.push(byte);
       }
       
-      currentOffset += textBytes.length;
+      current_offset += text_bytes.length;
     }
 
-    for (const [hashInt, offset] of entriesWithOffsets) {
-      const combined = (offset * Math.pow(2, this.hashBits)) + (hashInt % Math.pow(2, this.hashBits));
-      
-      // Write as two 32-bit values to avoid precision issues
-      const low = combined & 0xFFFFFFFF;
-      const high = Math.floor(combined / 0x100000000);
-      bs.writeU32(low);
-      bs.writeU32(high);
+    // Write entry headers
+    const hash_mask = Math.pow(2, this.hash_bits) - 1;
+    for (const [hash_int, offset] of entries_with_offsets) {
+      const combined = (offset * Math.pow(2, this.hash_bits)) + (hash_int % Math.pow(2, this.hash_bits));
+      bs.write_ull(combined);
     }
 
-    // Write data block
-    bs.writeU8(...dataBlock);
+    // Write data block - equivalent to bs.stream.write(data_block) in Python
+    bs.write_u8(...data_block);
 
-    if (raw) {
-      return bs.getBuffer();
+    if (raw === true) {
+      return bs.raw();
     }
-    // File writing would be handled by the caller
+    // File writing would be handled by the caller in Node.js environment
   }
 
   /**
-   * Reads RST data from JSON
+   * Reads RST data from JSON - matches Python read_json method exactly
    * @param path - File path (ignored if raw is provided)
    * @param raw - Raw JSON string data
    */
-  readJson(path: string, raw?: string): void {
+  read_json(path: string, raw?: string): void {
     if (raw) {
       this.entries = JSON.parse(raw);
     } else {
-      // File reading would be handled by the caller
-      throw new Error('File reading not implemented in browser environment');
+      // In Node.js environment, this would read from file
+      // For browser compatibility, raw parameter is required
+      throw new Error('File reading not implemented in browser environment. Use raw parameter.');
     }
   }
 
   /**
-   * Writes RST data to JSON
+   * Writes RST data to JSON - matches Python write_json method exactly
    * @param path - File path (ignored if raw is true)
    * @param raw - Whether to return raw JSON string instead of writing to file
    * @returns JSON string if raw is true, void otherwise
    */
-  writeJson(path: string, raw?: boolean): string | void {
+  write_json(path: string, raw?: boolean): string | void {
     const result = JSON.stringify(this.entries, null, 4);
     if (raw) {
       return result;
     }
-    // File writing would be handled by the caller
+    // In Node.js environment, this would write to file
+    // For browser compatibility, use raw=true to get the JSON string
   }
 
   /**
-   * Un-hash entries using the hashtable
+   * Un-hash entries using the hashtable - matches Python un_hash method exactly
    */
-  unHash(): void {
-    const newEntries: Record<string, string> = {};
+  un_hash(): void {
+    const new_entries: Record<string, string> = {};
     for (const [h, value] of Object.entries(this.entries)) {
       if (h in this.hashtable) {
-        newEntries[this.hashtable[h]] = value;
+        new_entries[this.hashtable[h]] = value;
       } else {
-        newEntries[h] = value;
+        new_entries[h] = value;
       }
     }
-    this.entries = newEntries;
-  }
-
-  /**
-   * Converts the RST to a JSON representation
-   */
-  toJSON(): Record<string, any> {
-    return {
-      entries: this.entries,
-      version: this.version,
-      hashBits: this.hashBits,
-      hasTrenc: this.hasTrenc,
-      count: this.count,
-      hashtable: this.hashtable
-    };
+    this.entries = new_entries;
   }
 }

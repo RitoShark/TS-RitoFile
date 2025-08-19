@@ -30,8 +30,15 @@ export class WrongFileSignatureError extends PyritoFileError {
     
     if (typeof signature === 'string') {
       signatureStr = signature;
+    } else if (typeof signature === 'number') {
+      // Handle hex formatting like Python
+      if (signature > 0xFFFF) {
+        signatureStr = `0x${signature.toString(16).toUpperCase().padStart(8, '0')}`;
+      } else {
+        signatureStr = `0x${signature.toString(16).toUpperCase()}`;
+      }
     } else {
-      signatureStr = `0x${signature.toString(16).toUpperCase().padStart(8, '0')}`;
+      signatureStr = String(signature);
     }
     
     const message = `pyRitoFile: Failed: Read ${format} ${path}: Wrong file signature: ${signatureStr}`;
@@ -196,6 +203,55 @@ export class ANMError extends PyritoFileError {
 
     if (Error.captureStackTrace) {
       Error.captureStackTrace(this, ANMError);
+    }
+  }
+}
+
+/**
+ * Error thrown for RST-specific errors
+ * Matches Python's Exception format: "pyRitoFile: invalid magic for RST file "{magic}""
+ */
+export class RSTError extends PyritoFileError {
+  constructor(message: string) {
+    super(message, 'RST_ERROR');
+    this.name = 'RSTError';
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, RSTError);
+    }
+  }
+}
+
+/**
+ * Error thrown when a file signature is wrong but uses different format than standard
+ * Used for formats like WPK, SKN that use "Wrong signature file" instead of "Wrong file signature"
+ */
+export class WrongSignatureFileError extends PyritoFileError {
+  public readonly format: string;
+  public readonly path: string;
+  public readonly signature: string | number;
+
+  constructor(format: string, path: string, signature: string | number) {
+    let signatureStr: string;
+    
+    if (typeof signature === 'string') {
+      signatureStr = signature;
+    } else if (typeof signature === 'number') {
+      signatureStr = `0x${signature.toString(16)}`;
+    } else {
+      signatureStr = String(signature);
+    }
+    
+    const message = `pyRitoFile: Failed: Read ${format} ${path}: Wrong signature file: ${signatureStr}`;
+    
+    super(message, 'WRONG_SIGNATURE_FILE');
+    this.name = 'WrongSignatureFileError';
+    this.format = format;
+    this.path = path;
+    this.signature = signature;
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, WrongSignatureFileError);
     }
   }
 }

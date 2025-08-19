@@ -230,6 +230,59 @@ write_json('output.json', skn);
 const customJson = JSON.stringify(obj, PRFEncoder.replacer, 4);
 ```
 
+### 4. Compression Support (New Feature)
+
+Full WAD compression support with automatic detection:
+
+```typescript
+import { WAD, WADCompressionType, CompressionError } from 'ts-ritofile';
+
+const wad = new WAD();
+wad.read('archive.wad');
+
+// Check compression support before reading
+wad.chunks.forEach(chunk => {
+  if (chunk.is_compression_supported(chunk.compression_type!)) {
+    const stream = wad.stream('archive.wad', 'r');
+    try {
+      chunk.read_data(stream);  // Automatically decompresses
+      console.log(`Decompressed ${chunk.data?.length} bytes`);
+      chunk.free_data();        // Free memory after processing
+    } catch (error) {
+      if (error instanceof CompressionError) {
+        console.error(`Compression failed: ${error.compressionType}`);
+      }
+    } finally {
+      stream.close();
+    }
+  } else {
+    const requirements = chunk.get_compression_requirements(chunk.compression_type!);
+    console.warn(`Install required: ${requirements}`);
+  }
+});
+```
+
+### 5. Enhanced BinStream Methods
+
+New string reading methods for complete Python compatibility:
+
+```typescript
+const stream = new BinStream(data);
+
+// RST format methods (new)
+const ul = stream.read_ul();                        // Read unsigned long
+const ull = stream.read_ull();                      // Read unsigned long long
+
+// Enhanced string methods
+const text1 = stream.read_c_sep_0(20);              // Read with null separator
+const text2 = stream.read_s_padded(16, 'utf8');     // Read padded with encoding
+
+// Write methods
+stream.write_ul(12345);                             // Write unsigned long
+stream.write_ull(1234567890);                       // Write unsigned long long
+stream.write_c_sep_0("test");                       // Write with null separator
+```
+
 ## Common Migration Issues
 
 ### Issue 1: Single Value vs Array Returns

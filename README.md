@@ -245,32 +245,40 @@ const transform = new Matrix4(
 const [translation, rotation2, scale] = transform.decompose();
 ```
 
-### Hash Functions
+### Hash Functions (Python-Compatible)
 
 ```typescript
-import { elf, fnv1, fnv1a, binHash, wadHash, nameToHex, CACHED_BIN_HASHES } from 'ts-ritofile';
+import { Elf, FNV1, FNV1a, bin_hash, wad_hash, name_to_hex, CACHED_BIN_HASHES } from 'ts-ritofile';
 
-// Basic hash functions
-const hash1 = elf('filename.txt');
-const hash2 = fnv1('data/path');
-const hash3 = fnv1a('asset.dds');
+// Basic hash functions (Python names)
+const hash1 = Elf('filename.txt');
+const hash2 = FNV1('data/path');
+const hash3 = FNV1a('asset.dds');
 
-const binHashValue = binHash('Characters/Ahri/Skins/Base');
-const wadHashValue = wadHash('assets/characters/ahri/ahri.skn');
-const hexName = nameToHex('SomeAssetName');
+// File-specific hash functions (Python names)
+const binHashValue = bin_hash('Characters/Ahri/Skins/Base');
+const wadHashValue = wad_hash('assets/characters/ahri/ahri.skn');
+const hexName = name_to_hex('SomeAssetName');
 
-// NEW: Performance-optimized hash caching
+// ⚡ NEW: Performance-optimized hash caching (identical to Python)
 const cache = new CACHED_BIN_HASHES();
 
 // First access computes and caches
-const hash4 = cache['myFile.txt'];     // Computes binHash('myFile.txt')
-const hash5 = cache['anotherFile.bin']; // Computes binHash('anotherFile.bin')
+const hash4 = cache['myFile.txt'];     // Computes bin_hash('myFile.txt')
+const hash5 = cache['anotherFile.bin']; // Computes bin_hash('anotherFile.bin')
 
 // Subsequent accesses return cached values (much faster)
 const hash6 = cache['myFile.txt'];     // Returns cached value
 
+// Dictionary-like operations (identical to Python)
 console.log(`Cache size: ${cache.size}`);
 console.log(`Cached keys: ${cache.keys()}`);
+console.log(`Has key: ${cache.has('myFile.txt')}`);
+
+// Iteration support (identical to Python)
+for (const [key, hash] of cache) {
+  console.log(`${key}: ${hash}`);
+}
 ```
 
 ## Supported File Formats
@@ -342,15 +350,53 @@ const hash1 = cache['file1.txt']; // Computes and caches
 const hash2 = cache['file1.txt']; // Returns cached (faster)
 ```
 
+### 🗜️ Compression & Decompression Support
+
+Full WAD archive support with multiple compression formats:
+
+```typescript
+import { WAD, WADCompressionType } from 'ts-ritofile';
+
+const wad = new WAD();
+wad.read('archive.wad');
+
+// Check compression support for each chunk
+wad.chunks.forEach(chunk => {
+  const isSupported = chunk.isCompressionSupported(chunk.compressionType!);
+  
+  if (isSupported) {
+    // Safe to decompress
+    const stream = wad.stream('archive.wad', 'r');
+    chunk.read_data(stream);  // Automatically decompresses
+    console.log(`Decompressed ${chunk.data?.length} bytes`);
+    chunk.free_data();        // Free memory after processing
+    stream.close();
+  } else {
+    // Show installation requirements
+    const requirements = chunk.getCompressionRequirements(chunk.compressionType!);
+    console.warn(`Unsupported compression: ${requirements}`);
+  }
+});
+```
+
+**Supported Compression Types:**
+- **Raw (0)**: No compression, always supported
+- **Gzip (1)**: Requires `npm install pako @types/pako`
+- **Zstd (3)**: Requires `npm install @bokuweb/zstd-wasm`
+- **ZstdChunked (4)**: Requires `npm install @bokuweb/zstd-wasm`
+- **Satellite (2)**: Not supported (legacy format)
+
 ### Enhanced Error Handling
 Specific error types with context:
 ```typescript
 try {
-  chunk.readData(stream);
+  chunk.read_data(stream);
 } catch (error) {
   if (error instanceof CompressionError) {
     console.error(`Compression failed: ${error.compressionType}`);
     console.error(`Install: ${chunk.getCompressionRequirements(chunk.compressionType!)}`);
+  } else if (error instanceof StreamError) {
+    console.error(`Stream error: ${error.operation}`);
   }
 }
 ```
@@ -467,25 +513,64 @@ write_json('output.json', skn);
 const jsonString = to_json(skn);
 ```
 
-## Migration from Old TypeScript API
+## 🔄 Migration from Old TypeScript API
 
-If you're upgrading from the old camelCase API:
+If you're upgrading from the old camelCase API, the library now uses **Python snake_case naming** for complete compatibility:
+
+### Quick Migration Examples
 
 ```typescript
 // ❌ Old (deprecated but still works)
 import { readSkn, writeJson } from 'ts-ritofile';
 const skn = readSkn('file.skn');
 console.log(skn.vertexType);
+console.log(skn.boundingBox);
+skn.submeshes.forEach(submesh => {
+  console.log(submesh.vertexStart, submesh.binHash);
+});
 writeJson('out.json', skn);
 
 // ✅ New (Python-compatible)
 import { read_skn, write_json } from 'ts-ritofile';
 const skn = read_skn('file.skn');
-console.log(skn.vertex_type);
-write_json('out.json', skn);
+console.log(skn.vertex_type);        // snake_case property
+console.log(skn.bounding_box);       // snake_case property
+skn.submeshes.forEach(submesh => {
+  console.log(submesh.vertex_start, submesh.bin_hash);  // snake_case properties
+});
+write_json('out.json', skn);         // snake_case function
 ```
 
-See [MIGRATION.md](./MIGRATION.md) for a complete migration guide.
+### BinStream Migration
+
+```typescript
+// ❌ Old (TypeScript style)
+const stream = new BinStream(data);
+const value = stream.readU8();        // Returns number
+const values = stream.readU8(4);      // Returns number[]
+const position = stream.readVec3();   // Returns Vector
+stream.writeString("hello", 10);
+
+// ✅ New (Python style)
+const stream = new BinStream(data);
+const value = stream.read_u8()[0];    // Returns [number], get first element
+const values = stream.read_u8(4);     // Returns number[]
+const position = stream.read_vec3()[0]; // Returns [Vector], get first element
+stream.write_s("hello", 10);          // Python method name
+```
+
+### Hash Caching (New Feature)
+
+```typescript
+// ✅ New: Performance optimization with automatic caching
+import { CACHED_BIN_HASHES } from 'ts-ritofile';
+
+const cache = new CACHED_BIN_HASHES();
+const hash1 = cache['file.txt'];  // Computes and caches
+const hash2 = cache['file.txt'];  // Returns cached (much faster)
+```
+
+See [MIGRATION.md](./MIGRATION.md) for a complete migration guide with all method and property name changes.
 
 ## Contributing
 

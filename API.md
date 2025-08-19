@@ -406,6 +406,62 @@ class HashError extends PyritoFileError {
 }
 ```
 
+### Compression Support (New Feature)
+
+```typescript
+// WAD compression types (Python-compatible)
+enum WADCompressionType {
+  Raw = 0,          // Always supported
+  Gzip = 1,         // Requires 'pako' library
+  Satellite = 2,    // Not supported (legacy)
+  Zstd = 3,         // Requires '@bokuweb/zstd-wasm'
+  ZstdChunked = 4   // Requires '@bokuweb/zstd-wasm'
+}
+
+// WAD chunk with compression support methods
+class WADChunk {
+  compression_type?: WADCompressionType;  // Python: compression_type
+  data?: Uint8Array;
+  
+  // NEW: Compression support detection (identical to Python)
+  is_compression_supported(compressionType: WADCompressionType): boolean;
+  get_compression_requirements(compressionType: WADCompressionType): string;
+  
+  // NEW: Memory-efficient data operations (identical to Python)
+  read_data(stream: BinStream): void;     // Python: read_data
+  free_data(): void;                      // Python: free_data
+  
+  // Existing methods
+  toJSON(): Record<string, any>;
+}
+
+// Installation requirements for compression support
+const compressionRequirements = {
+  [WADCompressionType.Raw]: 'No additional dependencies required',
+  [WADCompressionType.Gzip]: 'npm install pako @types/pako',
+  [WADCompressionType.Satellite]: 'Not supported (legacy format)',
+  [WADCompressionType.Zstd]: 'npm install @bokuweb/zstd-wasm',
+  [WADCompressionType.ZstdChunked]: 'npm install @bokuweb/zstd-wasm'
+};
+
+// Usage example (identical to Python)
+const wad = new WAD();
+wad.read('archive.wad');
+
+wad.chunks.forEach(chunk => {
+  if (chunk.is_compression_supported(chunk.compression_type!)) {
+    const stream = wad.stream('archive.wad', 'r');
+    chunk.read_data(stream);  // Automatically decompresses
+    // Process chunk.data...
+    chunk.free_data();        // Free memory
+    stream.close();
+  } else {
+    const requirements = chunk.get_compression_requirements(chunk.compression_type!);
+    console.warn(`Unsupported: ${requirements}`);
+  }
+});
+```
+
 ## Usage Examples
 
 ### Basic File Reading

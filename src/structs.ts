@@ -1,6 +1,3 @@
-// Mathematical structures - will be implemented in task 2
-// This is a placeholder to establish the directory structure
-
 export class Vector {
   // __slots__ equivalent - only these properties are allowed
   x: number;
@@ -37,87 +34,14 @@ export class Vector {
     return s;
   }
 
-  toJSON(): number[] {
+  __json__(): number[] {
     // Match Python's __json__ method: [v for v in self]
     return Array.from(this);
   }
 
-  // Safe mathematical operations that handle undefined values
-  add(other: Vector): Vector {
-    const result = new Vector(
-      this.x + other.x,
-      this.y + other.y,
-      (this.z ?? 0) + (other.z ?? 0)
-    );
-    
-    if (this.w !== undefined || other.w !== undefined) {
-      result.w = (this.w ?? 0) + (other.w ?? 0);
-    }
-    
-    return result;
-  }
-
-  subtract(other: Vector): Vector {
-    const result = new Vector(
-      this.x - other.x,
-      this.y - other.y,
-      (this.z ?? 0) - (other.z ?? 0)
-    );
-    
-    if (this.w !== undefined || other.w !== undefined) {
-      result.w = (this.w ?? 0) - (other.w ?? 0);
-    }
-    
-    return result;
-  }
-
-  multiply(scalar: number): Vector {
-    const result = new Vector(
-      this.x * scalar,
-      this.y * scalar,
-      (this.z ?? 0) * scalar
-    );
-    
-    if (this.w !== undefined) {
-      result.w = this.w * scalar;
-    }
-    
-    return result;
-  }
-
-  length(): number {
-    return Math.sqrt(
-      this.x * this.x + 
-      this.y * this.y + 
-      (this.z ?? 0) * (this.z ?? 0) + 
-      (this.w ?? 0) * (this.w ?? 0)
-    );
-  }
-
-  normalize(): Vector {
-    const len = this.length();
-    if (len === 0) {
-      return new Vector(0, 0, 0);
-    }
-    
-    const result = new Vector(
-      this.x / len,
-      this.y / len,
-      (this.z ?? 0) / len
-    );
-    
-    if (this.w !== undefined) {
-      result.w = this.w / len;
-    }
-    
-    return result;
-  }
-
-  dot(other: Vector): number {
-    return this.x * other.x + 
-           this.y * other.y + 
-           (this.z ?? 0) * (other.z ?? 0) + 
-           (this.w ?? 0) * (other.w ?? 0);
+  // JavaScript compatibility alias
+  toJSON(): number[] {
+    return this.__json__();
   }
 
   static lerp(vec1: Vector, vec2: Vector, weight: number): Vector {
@@ -129,14 +53,12 @@ export class Vector {
     }
     
     // Match Python implementation exactly - direct arithmetic
-    // Python handles None values in arithmetic, TypeScript needs explicit handling
-    const z1 = vec1.z ?? 0;
-    const z2 = vec2.z ?? 0;
-    
+    // Python: vec1.z + (vec2.z - vec1.z) * weight
+    // Python handles None values in arithmetic automatically
     return new Vector(
       vec1.x + (vec2.x - vec1.x) * weight,
       vec1.y + (vec2.y - vec1.y) * weight,
-      z1 + (z2 - z1) * weight
+      (vec1.z ?? 0) + ((vec2.z ?? 0) - (vec1.z ?? 0)) * weight
     );
   }
 }
@@ -162,9 +84,9 @@ export class Quaternion {
     yield this.w;
   }
 
-  multiply(other: number): Quaternion {
+  __mul__(other: number): Quaternion {
     // Match Python's __mul__ behavior exactly
-    if (typeof other === 'number') {
+    if (typeof other === 'number' || typeof other === 'bigint') {
       this.x *= other;
       this.y *= other;
       this.z *= other;
@@ -173,29 +95,23 @@ export class Quaternion {
     return this;
   }
 
-  // Safe normalization that handles zero-length quaternions
-  normalize(): Quaternion {
-    const length = Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w);
-    if (length === 0) {
-      // Return identity quaternion for zero-length quaternion
-      return new Quaternion(0, 0, 0, 1);
-    }
-    
-    return new Quaternion(
-      this.x / length,
-      this.y / length,
-      this.z / length,
-      this.w / length
-    );
-  }
-
   toString(): string {
     return `${this.x.toFixed(4)} ${this.y.toFixed(4)} ${this.z.toFixed(4)} ${this.w.toFixed(4)}`;
   }
 
-  toJSON(): number[] {
+  __json__(): number[] {
     // Match Python's __json__ method: [v for v in self]
     return Array.from(this);
+  }
+
+  // JavaScript compatibility alias
+  toJSON(): number[] {
+    return this.__json__();
+  }
+
+  // JavaScript compatibility alias
+  multiply(other: number): Quaternion {
+    return this.__mul__(other);
   }
 
   static slerp(quat1: Quaternion, quat2: Quaternion, weight: number): Quaternion {
@@ -257,11 +173,7 @@ export class Matrix4 {
     }
   }
 
-  static identity(): Matrix4 {
-    return new Matrix4();
-  }
-
-  getItem(index: number): number {
+  __getitem__(index: number): number {
     // Match Python's __getitem__ method exactly
     return (
       [this.a, this.b, this.c, this.d,
@@ -271,7 +183,7 @@ export class Matrix4 {
     )[index];
   }
 
-  setItem(index: number, value: number): void {
+  __setitem__(index: number, value: number): void {
     // Match Python's __setitem__ method exactly
     const values = [
       this.a, this.b, this.c, this.d,
@@ -302,12 +214,25 @@ export class Matrix4 {
     );
   }
 
-  toJSON(): number[] {
+  __json__(): number[] {
     // Match Python's __json__ method: [v for v in self]
     return Array.from(this);
   }
 
-  multiply(other: Matrix4): Matrix4 {
+  // JavaScript compatibility aliases
+  toJSON(): number[] {
+    return this.__json__();
+  }
+
+  getItem(index: number): number {
+    return this.__getitem__(index);
+  }
+
+  setItem(index: number, value: number): void {
+    this.__setitem__(index, value);
+  }
+
+  __mul__(other: Matrix4): Matrix4 {
     return new Matrix4(
       this.a * other.a + this.b * other.e + this.c * other.i + this.d * other.m,
       this.a * other.b + this.b * other.f + this.c * other.j + this.d * other.n,
@@ -405,9 +330,9 @@ export class Matrix4 {
     );
 
     const r_mat = new Matrix4(
-      this.a/scale.x, this.b/scale.y, this.c/(scale.z ?? 1), 0,
-      this.e/scale.x, this.f/scale.y, this.g/(scale.z ?? 1), 0,
-      this.i/scale.x, this.j/scale.y, this.k/(scale.z ?? 1), 0,
+      this.a/scale.x, this.b/scale.y, this.c/scale.z!, 0,
+      this.e/scale.x, this.f/scale.y, this.g/scale.z!, 0,
+      this.i/scale.x, this.j/scale.y, this.k/scale.z!, 0,
       0, 0, 0, 1
     );
     
@@ -485,13 +410,6 @@ export class BoundingSphere {
     const r = this.radius;
     return `${p.x}, ${p.y}, ${p.z} ${r}`;
   }
-
-  toJSON(): Record<string, any> {
-    return {
-      point: this.point.toJSON(),
-      radius: this.radius
-    };
-  }
 }
 
 export class BoundingBox {
@@ -509,12 +427,5 @@ export class BoundingBox {
     const min = this.min_vec;
     const max = this.max_vec;
     return `${min.x}, ${min.y}, ${min.z} ${max.x}, ${max.y}, ${max.z}`;
-  }
-
-  toJSON(): Record<string, any> {
-    return {
-      min: this.min_vec.toJSON(),
-      max: this.max_vec.toJSON()
-    };
   }
 }

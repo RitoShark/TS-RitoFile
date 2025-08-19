@@ -4,7 +4,7 @@ import {
   read_bin, bin_hash, wad_hash
 } from '../src/index';
 import { BinStream } from '../src/stream';
-import { WrongFileSignatureError, UnsupportedFileVersionError } from '../src/errors';
+import { WrongFileSignatureError, WrongSignatureFileError, UnsupportedFileVersionError } from '../src/errors';
 import { Vector, Quaternion, Matrix4 } from '../src/structs';
 
 describe('Edge Case and Performance Tests', () => {
@@ -126,7 +126,7 @@ describe('Edge Case and Performance Tests', () => {
       
       expect(() => {
         skn.read('test.skn', buffer);
-      }).toThrow(WrongFileSignatureError);
+      }).toThrow(WrongSignatureFileError);
     });
 
     it('should handle truncated files', () => {

@@ -40,14 +40,36 @@
 // Import all classes and types to match Python imports exactly
 import { SKL, SKLJoint } from './formats/skl';
 import { SKN, SKNVertex, SKNSubmesh } from './formats/skn';
-import { SO, SOFlag } from './formats/so';
+import { SO, SOFlag, soFlagToJSON } from './formats/so';
 import { ANM, ANMPose, ANMTrack, ANMErrorMetric } from './formats/anm';
-import { MAPGEO } from './formats/mapgeo';
+import { 
+  MAPGEO, 
+  MAPGEOModel, 
+  MAPGEOVertex, 
+  MAPGEOSubmesh, 
+  MAPGEOVertexDescription, 
+  MAPGEOVertexElement, 
+  MAPGEOVertexElementName, 
+  MAPGEOVertexElementFormat, 
+  MAPGEOVertexUsage, 
+  MAPGEORender, 
+  MAPGEOQuality, 
+  MAPGEOLayer, 
+  MAPGEOBucketGridFlag,
+  MAPGEOPlanarReflector,
+  MAPGEOBucket,
+  MAPGEOBucketGrid,
+  MAPGEOTextureOverride,
+  MAPGEOChannel,
+  MAPGEOHelper
+} from './formats/mapgeo';
 import { BIN, BINEntry, BINPatch, BINField, BINType, BINHelper, name_to_hex as bin_hash } from './formats/bin';
 import { BNK, BNKObjectType } from './formats/bnk';
-import { WPK } from './formats/wpk';
+import { WPK, WPKWem } from './formats/wpk';
 import { TEX, TEXFormat } from './formats/tex';
-import { WAD, WADChunk, WADCompressionType, name_to_hex_sync as wad_hash, guess_extension } from './formats/wad';
+import { WAD, WADChunk, WADCompressionType } from './formats/wad';
+import { guess_extension } from './hash';
+import { wad_hash_sync as wad_hash } from './hash';
 import { Elf, FNV1, FNV1a, CACHED_BIN_HASHES } from './hash';
 import { RST } from './formats/rst';
 import * as stream from './stream';
@@ -56,12 +78,30 @@ import * as stream from './stream';
 export {
   SKL, SKLJoint,
   SKN, SKNVertex, SKNSubmesh,
-  SO, SOFlag,
+  SO, SOFlag, soFlagToJSON,
   ANM, ANMPose, ANMTrack, ANMErrorMetric,
-  MAPGEO,
+  MAPGEO, 
+  MAPGEOModel, 
+  MAPGEOVertex, 
+  MAPGEOSubmesh, 
+  MAPGEOVertexDescription, 
+  MAPGEOVertexElement, 
+  MAPGEOVertexElementName, 
+  MAPGEOVertexElementFormat, 
+  MAPGEOVertexUsage, 
+  MAPGEORender, 
+  MAPGEOQuality, 
+  MAPGEOLayer, 
+  MAPGEOBucketGridFlag,
+  MAPGEOPlanarReflector,
+  MAPGEOBucket,
+  MAPGEOBucketGrid,
+  MAPGEOTextureOverride,
+  MAPGEOChannel,
+  MAPGEOHelper,
   BIN, BINEntry, BINPatch, BINField, BINType, BINHelper, bin_hash,
   BNK, BNKObjectType,
-  WPK,
+  WPK, WPKWem,
   TEX, TEXFormat,
   WAD, WADChunk, WADCompressionType, wad_hash, guess_extension,
   Elf, FNV1, FNV1a,
@@ -163,9 +203,9 @@ export const writeSkn = write_skn;
 export function read_sco(path: string | ArrayBuffer, raw?: ArrayBuffer): SO {
   const so = new SO();
   if (typeof path === 'string') {
-    so.readSCO(path, raw);
+    so.read_sco(path, raw);
   } else {
-    so.readSCO('', path);
+    so.read_sco('', path);
   }
   return so;
 }
@@ -176,7 +216,7 @@ export function read_sco(path: string | ArrayBuffer, raw?: ArrayBuffer): SO {
  * @param so SO instance to write
  */
 export function write_sco(path: string, so: SO): void {
-  so.writeSCO(path);
+  so.write_sco(path);
 }
 
 /**
@@ -188,9 +228,9 @@ export function write_sco(path: string, so: SO): void {
 export function read_scb(path: string | ArrayBuffer, raw?: ArrayBuffer): SO {
   const so = new SO();
   if (typeof path === 'string') {
-    so.readSCB(path, raw);
+    so.read_scb(path, raw);
   } else {
-    so.readSCB('', path);
+    so.read_scb('', path);
   }
   return so;
 }
@@ -201,7 +241,7 @@ export function read_scb(path: string | ArrayBuffer, raw?: ArrayBuffer): SO {
  * @param so SO instance to write
  */
 export function write_scb(path: string, so: SO): void {
-  so.writeSCB(path);
+  so.write_scb(path);
 }
 
 // Backward compatibility aliases with deprecation warnings
@@ -462,6 +502,11 @@ export function write_tex(path: string, tex: TEX): void {
 export const readTex = read_tex;
 
 /**
+ * @deprecated Use write_tex instead. This camelCase alias will be removed in a future version.
+ */
+export const writeTex = write_tex;
+
+/**
  * @deprecated Use read_wad instead. This camelCase alias will be removed in a future version.
  */
 export const readWad = read_wad;
@@ -470,14 +515,6 @@ export const readWad = read_wad;
  * @deprecated Use write_wad instead. This camelCase alias will be removed in a future version.
  */
 export const writeWad = write_wad;
-
-/**
- * @deprecated This function doesn't exist in Python pyritofile. Use tex.write(path) directly instead.
- * This alias will be removed in a future version.
- */
-export function writeTex(path: string, tex: TEX): void {
-  tex.write(path);
-}
 
 /**
  * Read an RST file - matches Python read_rst function
@@ -563,11 +600,11 @@ export class PRFEncoder {
 
   /**
    * Custom replacer function for JSON.stringify that mimics Python PRFEncoder behavior
-   * @param key Property key
+   * @param _key Property key (unused, matches Python signature)
    * @param value Property value
    * @returns Processed value
    */
-  static replacer(key: string, value: any): any {
+  static replacer(_key: string, value: any): any {
     if (value === null || value === undefined) {
       return value;
     }
@@ -590,7 +627,7 @@ export class PRFEncoder {
  * @param obj Object to serialize
  */
 export function write_json(path: string, obj: SupportedFileType): void {
-  const goodTypes = [SKL, SKN, SO, ANM, MAPGEO, BIN, BNK, WPK, TEX, WAD, RST];
+  const goodTypes = [SKL, SKN, SO, ANM, MAPGEO, BIN, BNK, WPK, TEX, WAD];
   
   // Check if we're in Node.js environment
   if (typeof require !== 'undefined' && typeof process !== 'undefined') {
@@ -622,7 +659,7 @@ export function write_json(path: string, obj: SupportedFileType): void {
  * @returns JSON string or undefined if type not supported
  */
 export function to_json(obj: SupportedFileType): string | undefined {
-  const goodTypes = [SKL, SKN, SO, ANM, MAPGEO, BIN, BNK, WPK, TEX, WAD, RST];
+  const goodTypes = [SKL, SKN, SO, ANM, MAPGEO, BIN, BNK, WPK, TEX, WAD];
   
   // Check if the object is one of the supported types
   // Matches Python logic exactly: for good_type in good_types: if isinstance(obj, good_type):

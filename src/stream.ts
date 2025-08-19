@@ -1,7 +1,8 @@
 import { Vector, Quaternion, Matrix4 } from './structs';
+import { StreamError } from './errors';
 
 /**
- * BinStream class for binary I/O operations
+ * BinStream class for binary I/O operations matching Python stream.py exactly
  * Supports ArrayBuffer, Uint8Array, and Buffer input types
  * Handles little-endian byte order operations
  */
@@ -59,7 +60,7 @@ export class BinStream {
         this.buffer = copy;
       }
     } else {
-      throw new Error('Unsupported data type. Expected ArrayBuffer, Uint8Array, or Buffer.');
+      throw new StreamError('Unsupported data type. Expected ArrayBuffer, Uint8Array, or Buffer.', 'constructor');
     }
     
     this.view = new DataView(this.buffer);
@@ -80,6 +81,26 @@ export class BinStream {
   }
 
   /**
+   * Context manager support - enter
+   * @returns This BinStream instance
+   */
+  __enter__(): BinStream {
+    return this;
+  }
+
+  /**
+   * Context manager support - exit
+   * @param exc_type - Exception type
+   * @param exc_value - Exception value
+   * @param traceback - Exception traceback
+   */
+  __exit__(exc_type?: any, exc_value?: any, traceback?: any): void {
+    this.close();
+  }
+
+  // Stream operations matching Python exactly
+
+  /**
    * Gets the current position in the stream
    * @returns Current byte position
    */
@@ -89,319 +110,69 @@ export class BinStream {
 
   /**
    * Sets the position in the stream
-   * @param position - New position in bytes
-   * @param whence - Seek mode: 0=absolute, 1=relative to current, 2=relative to end
+   * @param pos - New position in bytes
+   * @param mode - Seek mode: 0=absolute, 1=relative to current, 2=relative to end
    */
-  seek(position: number, whence: number = 0): void {
+  seek(pos: number, mode: number = 0): void {
     let newPosition: number;
     
-    switch (whence) {
+    switch (mode) {
       case 0: // Absolute position
-        newPosition = position;
+        newPosition = pos;
         break;
       case 1: // Relative to current position
-        newPosition = this.position + position;
+        newPosition = this.position + pos;
         break;
       case 2: // Relative to end
-        newPosition = this.buffer.byteLength + position;
+        newPosition = this.buffer.byteLength + pos;
         break;
       default:
-        throw new Error(`Invalid whence value: ${whence}. Must be 0, 1, or 2.`);
+        throw new StreamError(`Invalid mode value: ${mode}. Must be 0, 1, or 2.`, 'seek');
     }
     
     if (newPosition < 0 || newPosition > this.buffer.byteLength) {
-      throw new Error(`Seek position ${newPosition} is out of bounds (0-${this.buffer.byteLength})`);
+      throw new StreamError(`Seek position ${newPosition} is out of bounds (0-${this.buffer.byteLength})`, 'seek');
     }
     this.position = newPosition;
   }
 
   /**
-   * Gets the total size of the buffer
-   * @returns Buffer size in bytes
-   */
-  size(): number {
-    return this.buffer.byteLength;
-  }
-
-  /**
-   * Checks if we've reached the end of the stream
-   * @returns True if at end of stream
-   */
-  eof(): boolean {
-    return this.position >= this.buffer.byteLength;
-  }
-
-  /**
-   * Gets the remaining bytes in the stream
-   * @returns Number of bytes remaining
-   */
-  remaining(): number {
-    return this.buffer.byteLength - this.position;
-  }
-
-  /**
    * Advances the position by the specified number of bytes
-   * @param bytes - Number of bytes to skip
+   * @param length - Number of bytes to skip
    */
-  skip(bytes: number): void {
-    this.seek(this.position + bytes);
+  pad(length: number): void {
+    this.seek(this.position + length, 0);
   }
 
   /**
-   * Gets the underlying ArrayBuffer
+   * Gets the end position of the stream
+   * @returns End position in bytes
+   */
+  end(): number {
+    const returnOffset = this.position;
+    this.seek(0, 2); // Seek to end
+    const endPos = this.position;
+    this.seek(returnOffset, 0); // Return to original position
+    return endPos;
+  }
+
+  /**
+   * Closes the stream
+   */
+  close(): void {
+    // No-op in JavaScript, but matches Python API
+  }
+
+  /**
+   * Gets the raw buffer data
    * @returns The internal ArrayBuffer
    */
-  getBuffer(): ArrayBuffer {
-    return this.buffer;
-  }
-
-  /**
-   * Gets a Uint8Array view of the buffer
-   * @returns Uint8Array view of the internal buffer
-   */
-  getUint8Array(): Uint8Array {
-    return new Uint8Array(this.buffer);
-  }
-
-  // Primitive data type read operations (little-endian)
-
-  /**
-   * Reads unsigned 8-bit integer(s)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readU8(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getUint8(this.position);
-      this.position += 1;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readU8() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads signed 8-bit integer(s)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readI8(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getInt8(this.position);
-      this.position += 1;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readI8() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads unsigned 16-bit integer(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readU16(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 1 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getUint16(this.position, true); // true = little-endian
-      this.position += 2;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readU16() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads signed 16-bit integer(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readI16(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 1 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getInt16(this.position, true); // true = little-endian
-      this.position += 2;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readI16() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads unsigned 32-bit integer(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readU32(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 3 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getUint32(this.position, true); // true = little-endian
-      this.position += 4;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readU32() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads signed 32-bit integer(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readI32(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 3 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getInt32(this.position, true); // true = little-endian
-      this.position += 4;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readI32() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads 32-bit float(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readF32(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 3 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getFloat32(this.position, true); // true = little-endian
-      this.position += 4;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readF32() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads 64-bit float(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readF64(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 7 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = this.view.getFloat64(this.position, true); // true = little-endian
-      this.position += 8;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readF64() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads unsigned 64-bit integer(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readU64(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 7 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = Number(this.view.getBigUint64(this.position, true)); // true = little-endian
-      this.position += 8;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readU64() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads signed 64-bit integer(s) (little-endian)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single number or array of numbers
-   */
-  readI64(count: number = 1): number | number[] {
-    if (count === 1) {
-      if (this.position + 7 >= this.buffer.byteLength) {
-        throw new Error('Cannot read beyond end of stream');
-      }
-      const value = Number(this.view.getBigInt64(this.position, true)); // true = little-endian
-      this.position += 8;
-      return value;
-    } else {
-      const values: number[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readI64() as number);
-      }
-      return values;
-    }
-  }
-
-  /**
-   * Reads boolean value(s) (1 byte each)
-   * @param count - Number of values to read (default: 1)
-   * @returns Single boolean or array of booleans
-   */
-  readBool(count: number = 1): boolean | boolean[] {
-    if (count === 1) {
-      const value = this.readU8() as number;
-      return value !== 0;
-    } else {
-      const values: boolean[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(this.readBool() as boolean);
-      }
-      return values;
-    }
+  raw(): ArrayBuffer {
+    const originalPos = this.position;
+    this.seek(0, 0);
+    const result = this.buffer.slice(0);
+    this.seek(originalPos, 0);
+    return result;
   }
 
   /**
@@ -410,7 +181,7 @@ export class BinStream {
    */
   private ensureCapacity(bytesNeeded: number): void {
     if (!this.isWritable) {
-      throw new Error('Stream is not writable. Create stream with writable=true to enable writing.');
+      throw new StreamError('Stream is not writable. Create stream with writable=true to enable writing.', 'write');
     }
     
     const requiredSize = this.position + bytesNeeded;
@@ -430,454 +201,146 @@ export class BinStream {
   }
 
   /**
-   * Gets the actual used size of the buffer (up to the highest written position)
-   * @returns Used size in bytes
+   * Helper method to get struct format size
+   * @param fmt - Struct format string
+   * @returns Size in bytes
    */
-  getUsedSize(): number {
-    return this.isWritable ? this.maxPosition : this.buffer.byteLength;
-  }
-
-  /**
-   * Gets a copy of the buffer containing only the used portion
-   * @returns ArrayBuffer with used data
-   */
-  getUsedBuffer(): ArrayBuffer {
-    const usedSize = this.getUsedSize();
-    return this.buffer.slice(0, usedSize);
-  }
-
-  // Primitive data type write operations (little-endian)
-
-  /**
-   * Writes unsigned 8-bit integer(s)
-   * @param values - Values to write
-   */
-  writeU8(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(1);
-      this.view.setUint8(this.position, value);
-      this.position += 1;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes signed 8-bit integer(s)
-   * @param values - Values to write
-   */
-  writeI8(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(1);
-      this.view.setInt8(this.position, value);
-      this.position += 1;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes unsigned 16-bit integer(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeU16(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(2);
-      this.view.setUint16(this.position, value, true); // true = little-endian
-      this.position += 2;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes signed 16-bit integer(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeI16(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(2);
-      this.view.setInt16(this.position, value, true); // true = little-endian
-      this.position += 2;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes unsigned 32-bit integer(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeU32(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(4);
-      this.view.setUint32(this.position, value, true); // true = little-endian
-      this.position += 4;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes signed 32-bit integer(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeI32(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(4);
-      this.view.setInt32(this.position, value, true); // true = little-endian
-      this.position += 4;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes 32-bit float(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeF32(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(4);
-      this.view.setFloat32(this.position, value, true); // true = little-endian
-      this.position += 4;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes 64-bit float(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeF64(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(8);
-      this.view.setFloat64(this.position, value, true); // true = little-endian
-      this.position += 8;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes unsigned 64-bit integer(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeU64(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(8);
-      this.view.setBigUint64(this.position, BigInt(value), true);
-      this.position += 8;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes signed 64-bit integer(s) (little-endian)
-   * @param values - Values to write
-   */
-  writeI64(...values: number[]): void {
-    for (const value of values) {
-      this.ensureCapacity(8);
-      this.view.setBigInt64(this.position, BigInt(value), true);
-      this.position += 8;
-      this.maxPosition = Math.max(this.maxPosition, this.position);
-    }
-  }
-
-  /**
-   * Writes boolean value(s) (1 byte each)
-   * @param values - Values to write
-   */
-  writeBool(...values: boolean[]): void {
-    for (const value of values) {
-      this.writeU8(value ? 1 : 0);
-    }
-  }
-
-  // Vector and matrix I/O operations
-
-  /**
-   * Reads Vector2 (2D vector)
-   * @param count - Number of vectors to read (default: 1)
-   * @returns Single Vector or array of Vectors
-   */
-  readVec2(count: number = 1): Vector | Vector[] {
-    if (count === 1) {
-      const x = this.readF32() as number;
-      const y = this.readF32() as number;
-      return new Vector(x, y);
-    } else {
-      const vectors: Vector[] = [];
-      for (let i = 0; i < count; i++) {
-        vectors.push(this.readVec2() as Vector);
+  private getFormatSize(fmt: string): number {
+    // Simple implementation for basic formats
+    let size = 0;
+    let i = 0;
+    while (i < fmt.length) {
+      const char = fmt[i];
+      if (char === '<' || char === '>' || char === '=' || char === '@') {
+        i++;
+        continue;
       }
-      return vectors;
-    }
-  }
-
-  /**
-   * Reads Vector3 (3D vector)
-   * @param count - Number of vectors to read (default: 1)
-   * @returns Single Vector or array of Vectors
-   */
-  readVec3(count: number = 1): Vector | Vector[] {
-    if (count === 1) {
-      const x = this.readF32() as number;
-      const y = this.readF32() as number;
-      const z = this.readF32() as number;
-      return new Vector(x, y, z);
-    } else {
-      const vectors: Vector[] = [];
-      for (let i = 0; i < count; i++) {
-        vectors.push(this.readVec3() as Vector);
+      
+      // Parse count
+      let count = '';
+      while (i < fmt.length && /\d/.test(fmt[i])) {
+        count += fmt[i];
+        i++;
       }
-      return vectors;
-    }
-  }
-
-  /**
-   * Reads Vector4 (4D vector)
-   * @param count - Number of vectors to read (default: 1)
-   * @returns Single Vector or array of Vectors
-   */
-  readVec4(count: number = 1): Vector | Vector[] {
-    if (count === 1) {
-      const x = this.readF32() as number;
-      const y = this.readF32() as number;
-      const z = this.readF32() as number;
-      const w = this.readF32() as number;
-      return new Vector(x, y, z, w);
-    } else {
-      const vectors: Vector[] = [];
-      for (let i = 0; i < count; i++) {
-        vectors.push(this.readVec4() as Vector);
+      const num = count ? parseInt(count) : 1;
+      
+      // Get format character
+      const formatChar = fmt[i];
+      switch (formatChar) {
+        case 'b': case 'B': case '?': size += num * 1; break;
+        case 'h': case 'H': size += num * 2; break;
+        case 'i': case 'I': case 'l': case 'L': case 'f': size += num * 4; break;
+        case 'q': case 'Q': case 'd': size += num * 8; break;
+        default: throw new StreamError(`Unsupported format character: ${formatChar}`, 'read_fmt');
       }
-      return vectors;
+      i++;
     }
+    return size;
   }
 
   /**
-   * Reads Quaternion
-   * @param count - Number of quaternions to read (default: 1)
-   * @returns Single Quaternion or array of Quaternions
+   * Helper method to unpack struct data
+   * @param fmt - Struct format string
+   * @param data - Data to unpack
+   * @returns Unpacked values
    */
-  readQuat(count: number = 1): Quaternion | Quaternion[] {
-    if (count === 1) {
-      const x = this.readF32() as number;
-      const y = this.readF32() as number;
-      const z = this.readF32() as number;
-      const w = this.readF32() as number;
-      return new Quaternion(x, y, z, w);
-    } else {
-      const quaternions: Quaternion[] = [];
-      for (let i = 0; i < count; i++) {
-        quaternions.push(this.readQuat() as Quaternion);
-      }
-      return quaternions;
-    }
-  }
-
-  /**
-   * Reads Matrix4 (4x4 matrix)
-   * @param count - Number of matrices to read (default: 1)
-   * @returns Single Matrix4 or array of Matrix4
-   */
-  readMat4(count: number = 1): Matrix4 | Matrix4[] {
-    if (count === 1) {
-      const values: number[] = [];
-      for (let i = 0; i < 16; i++) {
-        values.push(this.readF32() as number);
-      }
-      return new Matrix4(...values);
-    } else {
-      const matrices: Matrix4[] = [];
-      for (let i = 0; i < count; i++) {
-        matrices.push(this.readMat4() as Matrix4);
-      }
-      return matrices;
-    }
-  }
-
-  /**
-   * Writes Vector2 (2D vector)
-   * @param vectors - Vectors to write
-   */
-  writeVec2(...vectors: Vector[]): void {
-    for (const vector of vectors) {
-      this.writeF32(vector.x, vector.y);
-    }
-  }
-
-  /**
-   * Writes Vector3 (3D vector)
-   * @param vectors - Vectors to write
-   */
-  writeVec3(...vectors: Vector[]): void {
-    for (const vector of vectors) {
-      const z = vector.z !== undefined ? vector.z : 0;
-      this.writeF32(vector.x, vector.y, z);
-    }
-  }
-
-  /**
-   * Writes Vector4 (4D vector)
-   * @param vectors - Vectors to write
-   */
-  writeVec4(...vectors: Vector[]): void {
-    for (const vector of vectors) {
-      const z = vector.z !== undefined ? vector.z : 0;
-      const w = vector.w !== undefined ? vector.w : 0;
-      this.writeF32(vector.x, vector.y, z, w);
-    }
-  }
-
-  /**
-   * Writes Quaternion
-   * @param quaternions - Quaternions to write
-   */
-  writeQuat(...quaternions: Quaternion[]): void {
-    for (const quat of quaternions) {
-      this.writeF32(quat.x, quat.y, quat.z, quat.w);
-    }
-  }
-
-  /**
-   * Writes Matrix4 (4x4 matrix)
-   * @param matrices - Matrices to write
-   */
-  writeMat4(...matrices: Matrix4[]): void {
-    for (const matrix of matrices) {
-      const values = Array.from(matrix);
-      this.writeF32(...values);
-    }
-  }
-
-  // String I/O operations with encoding support
-
-  /**
-   * Reads a null-terminated string
-   * @param encoding - Text encoding (default: 'utf-8')
-   * @returns String value
-   */
-  readCString(encoding: string = 'utf-8'): string {
-    encoding = encoding.toLowerCase();
-    const bytes: number[] = [];
+  private unpackStruct(fmt: string, data: ArrayBuffer): any[] {
+    const view = new DataView(data);
+    const values: any[] = [];
+    let offset = 0;
+    let i = 0;
     
-    if (encoding === 'utf-16le' || encoding === 'utf16le') {
-      // UTF-16LE uses 2-byte null terminator
-      while (this.position < this.buffer.byteLength - 1) {
-        const byte1 = this.readU8() as number;
-        const byte2 = this.readU8() as number;
-        
-        if (byte1 === 0 && byte2 === 0) {
-          break; // Null terminator found
+    while (i < fmt.length) {
+      const char = fmt[i];
+      if (char === '<' || char === '>' || char === '=' || char === '@') {
+        i++;
+        continue;
+      }
+      
+      // Parse count
+      let count = '';
+      while (i < fmt.length && /\d/.test(fmt[i])) {
+        count += fmt[i];
+        i++;
+      }
+      const num = count ? parseInt(count) : 1;
+      
+      // Get format character
+      const formatChar = fmt[i];
+      for (let j = 0; j < num; j++) {
+        switch (formatChar) {
+          case 'b': values.push(view.getInt8(offset)); offset += 1; break;
+          case 'B': values.push(view.getUint8(offset)); offset += 1; break;
+          case '?': values.push(view.getUint8(offset) !== 0); offset += 1; break;
+          case 'h': values.push(view.getInt16(offset, true)); offset += 2; break;
+          case 'H': values.push(view.getUint16(offset, true)); offset += 2; break;
+          case 'i': values.push(view.getInt32(offset, true)); offset += 4; break;
+          case 'I': case 'L': values.push(view.getUint32(offset, true)); offset += 4; break;
+          case 'l': values.push(view.getInt32(offset, true)); offset += 4; break;
+          case 'q': values.push(Number(view.getBigInt64(offset, true))); offset += 8; break;
+          case 'Q': values.push(Number(view.getBigUint64(offset, true))); offset += 8; break;
+          case 'f': values.push(view.getFloat32(offset, true)); offset += 4; break;
+          case 'd': values.push(view.getFloat64(offset, true)); offset += 8; break;
+          default: throw new StreamError(`Unsupported format character: ${formatChar}`, 'read_fmt');
         }
-        
-        bytes.push(byte1, byte2);
       }
-    } else {
-      // Single-byte encodings
-      while (this.position < this.buffer.byteLength) {
-        const byte = this.readU8() as number;
-        if (byte === 0) {
-          break; // Null terminator found
+      i++;
+    }
+    return values;
+  }
+
+  /**
+   * Helper method to pack struct data
+   * @param fmt - Struct format string
+   * @param values - Values to pack
+   * @returns Packed data
+   */
+  private packStruct(fmt: string, values: any[]): ArrayBuffer {
+    const size = this.getFormatSize(fmt);
+    const buffer = new ArrayBuffer(size);
+    const view = new DataView(buffer);
+    let offset = 0;
+    let valueIndex = 0;
+    let i = 0;
+    
+    while (i < fmt.length) {
+      const char = fmt[i];
+      if (char === '<' || char === '>' || char === '=' || char === '@') {
+        i++;
+        continue;
+      }
+      
+      // Parse count
+      let count = '';
+      while (i < fmt.length && /\d/.test(fmt[i])) {
+        count += fmt[i];
+        i++;
+      }
+      const num = count ? parseInt(count) : 1;
+      
+      // Get format character
+      const formatChar = fmt[i];
+      for (let j = 0; j < num; j++) {
+        const value = values[valueIndex++];
+        switch (formatChar) {
+          case 'b': view.setInt8(offset, value); offset += 1; break;
+          case 'B': view.setUint8(offset, value); offset += 1; break;
+          case '?': view.setUint8(offset, value ? 1 : 0); offset += 1; break;
+          case 'h': view.setInt16(offset, value, true); offset += 2; break;
+          case 'H': view.setUint16(offset, value, true); offset += 2; break;
+          case 'i': view.setInt32(offset, value, true); offset += 4; break;
+          case 'I': case 'L': view.setUint32(offset, value, true); offset += 4; break;
+          case 'l': view.setInt32(offset, value, true); offset += 4; break;
+          case 'q': view.setBigInt64(offset, BigInt(value), true); offset += 8; break;
+          case 'Q': view.setBigUint64(offset, BigInt(value), true); offset += 8; break;
+          case 'f': view.setFloat32(offset, value, true); offset += 4; break;
+          case 'd': view.setFloat64(offset, value, true); offset += 8; break;
+          default: throw new StreamError(`Unsupported format character: ${formatChar}`, 'write_fmt');
         }
-        bytes.push(byte);
       }
+      i++;
     }
-    
-    return this.decodeString(new Uint8Array(bytes), encoding);
-  }
-
-  /**
-   * Reads a fixed-size string
-   * @param size - Number of bytes to read
-   * @param encoding - Text encoding (default: 'utf-8')
-   * @param nullTerminated - Whether to stop at null terminator (default: false)
-   * @returns String value
-   */
-  readString(size: number, encoding: string = 'utf-8', nullTerminated: boolean = false): string {
-    if (this.position + size > this.buffer.byteLength) {
-      throw new Error('Cannot read beyond end of stream');
-    }
-    
-    const bytes = new Uint8Array(size);
-    for (let i = 0; i < size; i++) {
-      bytes[i] = this.readU8() as number;
-    }
-    
-    if (nullTerminated) {
-      // Find null terminator and truncate
-      const nullIndex = bytes.indexOf(0);
-      if (nullIndex !== -1) {
-        return this.decodeString(bytes.slice(0, nullIndex), encoding);
-      }
-    }
-    
-    return this.decodeString(bytes, encoding);
-  }
-
-  /**
-   * Reads a length-prefixed string (length as U32)
-   * @param encoding - Text encoding (default: 'utf-8')
-   * @returns String value
-   */
-  readLengthPrefixedString(encoding: string = 'utf-8'): string {
-    const length = this.readU32() as number;
-    if (length === 0) {
-      return '';
-    }
-    return this.readString(length, encoding);
-  }
-
-  /**
-   * Writes a null-terminated string
-   * @param value - String to write
-   * @param encoding - Text encoding (default: 'utf-8')
-   */
-  writeCString(value: string, encoding: string = 'utf-8'): void {
-    const bytes = this.encodeString(value, encoding);
-    this.writeU8(...Array.from(bytes));
-    
-    encoding = encoding.toLowerCase();
-    if (encoding === 'utf-16le' || encoding === 'utf16le') {
-      // UTF-16LE uses 2-byte null terminator
-      this.writeU8(0, 0);
-    } else {
-      // Single-byte encodings
-      this.writeU8(0);
-    }
-  }
-
-  /**
-   * Writes a fixed-size string with padding
-   * @param value - String to write
-   * @param size - Total size in bytes
-   * @param encoding - Text encoding (default: 'utf-8')
-   * @param padByte - Byte value for padding (default: 0)
-   */
-  writeString(value: string, size: number, encoding: string = 'utf-8', padByte: number = 0): void {
-    const bytes = this.encodeString(value, encoding);
-    
-    if (bytes.length > size) {
-      throw new Error(`String too long: ${bytes.length} bytes, maximum ${size} bytes`);
-    }
-    
-    // Write string bytes
-    this.writeU8(...Array.from(bytes));
-    
-    // Write padding
-    const paddingSize = size - bytes.length;
-    for (let i = 0; i < paddingSize; i++) {
-      this.writeU8(padByte);
-    }
-  }
-
-  /**
-   * Writes a length-prefixed string (length as U32)
-   * @param value - String to write
-   * @param encoding - Text encoding (default: 'utf-8')
-   */
-  writeLengthPrefixedString(value: string, encoding: string = 'utf-8'): void {
-    const bytes = this.encodeString(value, encoding);
-    this.writeU32(bytes.length);
-    if (bytes.length > 0) {
-      this.writeU8(...Array.from(bytes));
-    }
+    return buffer;
   }
 
   /**
@@ -886,7 +349,7 @@ export class BinStream {
    * @param encoding - Text encoding
    * @returns Encoded bytes
    */
-  public encodeString(value: string, encoding: string): Uint8Array {
+  private encodeString(value: string, encoding: string): Uint8Array {
     encoding = encoding.toLowerCase();
     
     switch (encoding) {
@@ -900,7 +363,7 @@ export class BinStream {
         for (let i = 0; i < value.length; i++) {
           const charCode = value.charCodeAt(i);
           if (charCode > 127) {
-            throw new Error(`Non-ASCII character found: ${value[i]} (code ${charCode})`);
+            throw new StreamError(`Non-ASCII character found: ${value[i]} (code ${charCode})`, 'encodeString');
           }
           asciiBytes[i] = charCode;
         }
@@ -914,7 +377,7 @@ export class BinStream {
         for (let i = 0; i < value.length; i++) {
           const charCode = value.charCodeAt(i);
           if (charCode > 255) {
-            throw new Error(`Character outside Latin-1 range: ${value[i]} (code ${charCode})`);
+            throw new StreamError(`Character outside Latin-1 range: ${value[i]} (code ${charCode})`, 'encodeString');
           }
           latin1Bytes[i] = charCode;
         }
@@ -934,16 +397,8 @@ export class BinStream {
       }
       
       default:
-        throw new Error(`Unsupported encoding: ${encoding}`);
+        throw new StreamError(`Unsupported encoding: ${encoding}`, 'encodeString');
     }
-  }
-
-  /**
-   * Reads a null-terminated string (alias for readCString)
-   * @returns String value
-   */
-  readStringUntil0(): string {
-    return this.readCString();
   }
 
   /**
@@ -952,7 +407,7 @@ export class BinStream {
    * @param encoding - Text encoding
    * @returns Decoded string
    */
-  public decodeString(bytes: Uint8Array, encoding: string): string {
+  private decodeString(bytes: Uint8Array, encoding: string): string {
     encoding = encoding.toLowerCase();
     
     switch (encoding) {
@@ -965,7 +420,7 @@ export class BinStream {
         let asciiResult = '';
         for (let i = 0; i < bytes.length; i++) {
           if (bytes[i] > 127) {
-            throw new Error(`Non-ASCII byte found: ${bytes[i]}`);
+            throw new StreamError(`Non-ASCII byte found: ${bytes[i]}`, 'decodeString');
           }
           asciiResult += String.fromCharCode(bytes[i]);
         }
@@ -986,7 +441,7 @@ export class BinStream {
       case 'utf16le': {
         // UTF-16 Little Endian
         if (bytes.length % 2 !== 0) {
-          throw new Error('UTF-16LE requires even number of bytes');
+          throw new StreamError('UTF-16LE requires even number of bytes', 'decodeString');
         }
         let utf16Result = '';
         for (let i = 0; i < bytes.length; i += 2) {
@@ -997,538 +452,685 @@ export class BinStream {
       }
       
       default:
-        throw new Error(`Unsupported encoding: ${encoding}`);
+        throw new StreamError(`Unsupported encoding: ${encoding}`, 'decodeString');
     }
   }
 
+  // Read operations matching Python exactly
+
   /**
-   * Reads a string with 16-bit length prefix
-   * @param encoding - Text encoding (default: 'utf-8')
-   * @returns Array with string value
+   * Reads using struct format string
+   * @param fmt - Struct format string
+   * @param fmt_size - Optional format size
+   * @returns Unpacked values as tuple
    */
-  readStringSized16(encoding: string = 'utf-8'): [string] {
-    const length = this.readU16() as number;
-    if (length === 0) {
-      return [''];
+  read_fmt(fmt: string, fmt_size?: number): any[] {
+    if (!fmt_size) {
+      fmt_size = this.getFormatSize(fmt);
     }
-    return [this.readString(length, encoding)];
+    const data = this.read(fmt_size);
+    return this.unpackStruct(fmt, data);
   }
 
   /**
-   * Writes a string with 16-bit length prefix
-   * @param value - String to write
-   * @param encoding - Text encoding (default: 'utf-8')
+   * Reads raw bytes
+   * @param length - Number of bytes to read
+   * @returns ArrayBuffer with read data
    */
-  writeStringSized16(value: string, encoding: string = 'utf-8'): void {
-    const bytes = this.encodeString(value, encoding);
-    this.writeU16(bytes.length);
-    this.writeU8(...Array.from(bytes));
-  }
-
-  /**
-   * Writes raw bytes to the stream
-   * @param data - Bytes to write as Uint8Array
-   */
-  writeBytes(data: Uint8Array): void {
-    if (!this.isWritable) {
-      throw new Error('Stream is not writable');
+  read(length: number): ArrayBuffer {
+    if (this.position + length > this.buffer.byteLength) {
+      throw new StreamError('Cannot read beyond end of stream', 'read');
     }
-    
-    this.ensureCapacity(data.length);
-    const uint8View = new Uint8Array(this.buffer);
-    uint8View.set(data, this.position);
-    this.position += data.length;
-    this.maxPosition = Math.max(this.maxPosition, this.position);
-  }
-
-  /**
-   * Reads raw bytes from the stream
-   * @param count - Number of bytes to read
-   * @returns Uint8Array containing the read bytes
-   */
-  read(count: number): Uint8Array {
-    if (this.position + count > this.buffer.byteLength) {
-      throw new Error(`Cannot read ${count} bytes: would exceed buffer bounds`);
-    }
-    
-    const result = new Uint8Array(this.buffer, this.position, count);
-    this.position += count;
+    const result = this.buffer.slice(this.position, this.position + length);
+    this.position += length;
     return result;
   }
 
   /**
-   * Pads the stream position to the specified alignment
-   * @param alignment - Byte alignment (e.g., 4 for 4-byte alignment)
-   */
-  padAlign(alignment: number): void {
-    if (alignment <= 0) {
-      throw new Error('Alignment must be positive');
-    }
-    
-    const remainder = this.position % alignment;
-    if (remainder !== 0) {
-      const paddingBytes = alignment - remainder;
-      if (this.isWritable) {
-        // Write padding bytes (zeros)
-        for (let i = 0; i < paddingBytes; i++) {
-          this.writeU8(0);
-        }
-      } else {
-        // Just skip padding bytes when reading
-        this.skip(paddingBytes);
-      }
-    }
-  }
-
-  /**
-   * Advances the position by the specified number of bytes (Python-style)
-   * @param length - Number of bytes to skip
-   */
-  pad(length: number): void {
-    this.skip(length);
-  }
-
-  /**
-   * Gets the end position of the stream (Python-style)
-   * @returns End position in bytes
-   */
-  end(): number {
-    const currentPos = this.tell();
-    this.seek(0, 2); // Seek to end
-    const endPos = this.tell();
-    this.seek(currentPos); // Return to original position
-    return endPos;
-  }
-
-  /**
-   * Reads Matrix4 (4x4 matrix) - alias for readMat4()
-   * @param count - Number of matrices to read (default: 1)
-   * @returns Single Matrix4 or array of Matrix4
-   */
-  readMtx4(count: number = 1): Matrix4 | Matrix4[] {
-    return this.readMat4(count);
-  }
-
-  // Python-style method aliases for compatibility
-
-  /**
-   * Python-style alias for readU8
+   * Reads boolean value(s)
    * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_u8(count: number = 1): number[] {
-    const result = this.readU8(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readI8
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_i8(count: number = 1): number[] {
-    const result = this.readI8(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readU16
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_u16(count: number = 1): number[] {
-    const result = this.readU16(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readI16
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_i16(count: number = 1): number[] {
-    const result = this.readI16(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readU32
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_u32(count: number = 1): number[] {
-    const result = this.readU32(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readI32
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_i32(count: number = 1): number[] {
-    const result = this.readI32(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readU64
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_u64(count: number = 1): number[] {
-    const result = this.readU64(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readI64
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_i64(count: number = 1): number[] {
-    const result = this.readI64(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readF32
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_f32(count: number = 1): number[] {
-    const result = this.readF32(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readF64
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
-   */
-  read_f64(count: number = 1): number[] {
-    const result = this.readF64(count);
-    return Array.isArray(result) ? result : [result];
-  }
-
-  /**
-   * Python-style alias for readBool
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array when count=1, array when count>1
+   * @returns Tuple of boolean values
    */
   read_b(count: number = 1): boolean[] {
-    const result = this.readBool(count);
-    return Array.isArray(result) ? result : [result];
+    const values: boolean[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position >= this.buffer.byteLength) {
+        throw new StreamError('Cannot read beyond end of stream', 'read_b');
+      }
+      const value = this.view.getUint8(this.position) !== 0;
+      this.position += 1;
+      values.push(value);
+    }
+    return values;
   }
 
   /**
-   * Python-style alias for readVec2
+   * Reads signed 8-bit integer(s)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of signed 8-bit integers
+   */
+  read_i8(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position >= this.buffer.byteLength) {
+        throw new StreamError('Cannot read beyond end of stream', 'read_i8');
+      }
+      const value = this.view.getInt8(this.position);
+      this.position += 1;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads unsigned 8-bit integer(s)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of unsigned 8-bit integers
+   */
+  read_u8(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position >= this.buffer.byteLength) {
+        throw new StreamError('Cannot read beyond end of stream', 'read_u8');
+      }
+      const value = this.view.getUint8(this.position);
+      this.position += 1;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads signed 16-bit integer(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of signed 16-bit integers
+   */
+  read_i16(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 1 >= this.buffer.byteLength) {
+        throw new StreamError('Cannot read beyond end of stream', 'read_i16');
+      }
+      const value = this.view.getInt16(this.position, true);
+      this.position += 2;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads unsigned 16-bit integer(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of unsigned 16-bit integers
+   */
+  read_u16(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 1 >= this.buffer.byteLength) {
+        throw new StreamError('Cannot read beyond end of stream', 'read_u16');
+      }
+      const value = this.view.getUint16(this.position, true);
+      this.position += 2;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads signed 32-bit integer(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of signed 32-bit integers
+   */
+  read_i32(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 3 >= this.buffer.byteLength) {
+        throw new StreamError('Cannot read beyond end of stream', 'read_i32');
+      }
+      const value = this.view.getInt32(this.position, true);
+      this.position += 4;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads unsigned 32-bit integer(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of unsigned 32-bit integers
+   */
+  read_u32(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 3 >= this.buffer.byteLength) {
+        throw new Error('Cannot read beyond end of stream');
+      }
+      const value = this.view.getUint32(this.position, true);
+      this.position += 4;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads signed 64-bit integer(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of signed 64-bit integers
+   */
+  read_i64(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 7 >= this.buffer.byteLength) {
+        throw new Error('Cannot read beyond end of stream');
+      }
+      const value = Number(this.view.getBigInt64(this.position, true));
+      this.position += 8;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads unsigned 64-bit integer(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of unsigned 64-bit integers
+   */
+  read_u64(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 7 >= this.buffer.byteLength) {
+        throw new Error('Cannot read beyond end of stream');
+      }
+      const value = Number(this.view.getBigUint64(this.position, true));
+      this.position += 8;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads 32-bit float(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of 32-bit floats
+   */
+  read_f32(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 3 >= this.buffer.byteLength) {
+        throw new Error('Cannot read beyond end of stream');
+      }
+      const value = this.view.getFloat32(this.position, true);
+      this.position += 4;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads 64-bit float(s) (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of 64-bit floats
+   */
+  read_f64(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 7 >= this.buffer.byteLength) {
+        throw new Error('Cannot read beyond end of stream');
+      }
+      const value = this.view.getFloat64(this.position, true);
+      this.position += 8;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads unsigned long(s) for RST format (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of unsigned longs
+   */
+  read_ul(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 3 >= this.buffer.byteLength) {
+        throw new Error('Cannot read beyond end of stream');
+      }
+      const value = this.view.getUint32(this.position, true);
+      this.position += 4;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads unsigned long long(s) for RST format (little-endian)
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple of unsigned long longs
+   */
+  read_ull(count: number = 1): number[] {
+    const values: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.position + 7 >= this.buffer.byteLength) {
+        throw new Error('Cannot read beyond end of stream');
+      }
+      const value = Number(this.view.getBigUint64(this.position, true));
+      this.position += 8;
+      values.push(value);
+    }
+    return values;
+  }
+
+  /**
+   * Reads Vector2(s)
    * @param count - Number of vectors to read (default: 1)
-   * @returns Array of vectors
+   * @returns Array of Vector2 objects
    */
   read_vec2(count: number = 1): Vector[] {
-    const result = this.readVec2(count);
-    return Array.isArray(result) ? result : [result];
+    const floats = this.read_f32(count * 2);
+    const vectors: Vector[] = [];
+    for (let i = 0; i < floats.length; i += 2) {
+      vectors.push(new Vector(floats[i], floats[i + 1]));
+    }
+    return vectors;
   }
 
   /**
-   * Python-style alias for readVec3
+   * Reads Vector3(s)
    * @param count - Number of vectors to read (default: 1)
-   * @returns Array of vectors
+   * @returns Array of Vector3 objects
    */
   read_vec3(count: number = 1): Vector[] {
-    const result = this.readVec3(count);
-    return Array.isArray(result) ? result : [result];
+    const floats = this.read_f32(count * 3);
+    const vectors: Vector[] = [];
+    for (let i = 0; i < floats.length; i += 3) {
+      vectors.push(new Vector(floats[i], floats[i + 1], floats[i + 2]));
+    }
+    return vectors;
   }
 
   /**
-   * Python-style alias for readVec4
+   * Reads Vector4(s)
    * @param count - Number of vectors to read (default: 1)
-   * @returns Array of vectors
+   * @returns Array of Vector4 objects
    */
   read_vec4(count: number = 1): Vector[] {
-    const result = this.readVec4(count);
-    return Array.isArray(result) ? result : [result];
+    const floats = this.read_f32(count * 4);
+    const vectors: Vector[] = [];
+    for (let i = 0; i < floats.length; i += 4) {
+      vectors.push(new Vector(floats[i], floats[i + 1], floats[i + 2], floats[i + 3]));
+    }
+    return vectors;
   }
 
   /**
-   * Python-style alias for readQuat
+   * Reads Quaternion(s)
    * @param count - Number of quaternions to read (default: 1)
-   * @returns Array of quaternions
+   * @returns Array of Quaternion objects
    */
   read_quat(count: number = 1): Quaternion[] {
-    const result = this.readQuat(count);
-    return Array.isArray(result) ? result : [result];
+    const floats = this.read_f32(count * 4);
+    const quaternions: Quaternion[] = [];
+    for (let i = 0; i < floats.length; i += 4) {
+      quaternions.push(new Quaternion(floats[i], floats[i + 1], floats[i + 2], floats[i + 3]));
+    }
+    return quaternions;
   }
 
   /**
-   * Python-style alias for readMat4 - returns tuple format
-   * @returns Tuple-like array with single Matrix4
+   * Reads Matrix4
+   * @returns Tuple containing single Matrix4 object
    */
   read_mtx4(): [Matrix4] {
-    return [this.readMat4() as Matrix4];
+    const floats = this.read_f32(16);
+    return [new Matrix4(...floats)];
   }
 
   /**
-   * Python-style alias for readString - returns tuple format
+   * Reads a fixed-length string
    * @param length - Number of bytes to read
    * @param encoding - Text encoding (default: 'ascii')
-   * @returns Tuple-like array with single string
+   * @returns Tuple containing decoded string
    */
   read_s(length: number, encoding: string = 'ascii'): [string] {
-    return [this.readString(length, encoding)];
+    const data = this.read(length);
+    const bytes = new Uint8Array(data);
+    return [this.decodeString(bytes, encoding)];
   }
 
   /**
-   * Python-style alias for readCString - returns tuple format
-   * @returns Tuple-like array with single string
-   */
-  read_c_until0(): [string] {
-    return [this.readCString('ascii')];
-  }
-
-  // Python-style write method aliases
-
-  /**
-   * Python-style alias for writeU8
-   * @param values - Values to write
-   */
-  write_u8(...values: number[]): void {
-    this.writeU8(...values);
-  }
-
-  /**
-   * Python-style alias for writeI8
-   * @param values - Values to write
-   */
-  write_i8(...values: number[]): void {
-    this.writeI8(...values);
-  }
-
-  /**
-   * Python-style alias for writeU16
-   * @param values - Values to write
-   */
-  write_u16(...values: number[]): void {
-    this.writeU16(...values);
-  }
-
-  /**
-   * Python-style alias for writeI16
-   * @param values - Values to write
-   */
-  write_i16(...values: number[]): void {
-    this.writeI16(...values);
-  }
-
-  /**
-   * Python-style alias for writeU32
-   * @param values - Values to write
-   */
-  write_u32(...values: number[]): void {
-    this.writeU32(...values);
-  }
-
-  /**
-   * Python-style alias for writeI32
-   * @param values - Values to write
-   */
-  write_i32(...values: number[]): void {
-    this.writeI32(...values);
-  }
-
-  /**
-   * Python-style alias for writeU64
-   * @param values - Values to write
-   */
-  write_u64(...values: number[]): void {
-    this.writeU64(...values);
-  }
-
-  /**
-   * Python-style alias for writeI64
-   * @param values - Values to write
-   */
-  write_i64(...values: number[]): void {
-    this.writeI64(...values);
-  }
-
-  /**
-   * Python-style alias for writeF32
-   * @param values - Values to write
-   */
-  write_f32(...values: number[]): void {
-    this.writeF32(...values);
-  }
-
-  /**
-   * Python-style alias for writeF64
-   * @param values - Values to write
-   */
-  write_f64(...values: number[]): void {
-    this.writeF64(...values);
-  }
-
-  /**
-   * Python-style alias for writeBool
-   * @param values - Values to write
-   */
-  write_b(...values: boolean[]): void {
-    this.writeBool(...values);
-  }
-
-  /**
-   * Python-style alias for writeVec2
-   * @param values - Vectors to write
-   */
-  write_vec2(...values: Vector[]): void {
-    this.writeVec2(...values);
-  }
-
-  /**
-   * Python-style alias for writeVec3
-   * @param values - Vectors to write
-   */
-  write_vec3(...values: Vector[]): void {
-    this.writeVec3(...values);
-  }
-
-  /**
-   * Python-style alias for writeVec4
-   * @param values - Vectors to write
-   */
-  write_vec4(...values: Vector[]): void {
-    this.writeVec4(...values);
-  }
-
-  /**
-   * Python-style alias for writeQuat
-   * @param values - Quaternions to write
-   */
-  write_quat(...values: Quaternion[]): void {
-    this.writeQuat(...values);
-  }
-
-  /**
-   * Python-style alias for writeMat4
-   * @param matrix - Matrix to write
-   */
-  write_mtx4(matrix: Matrix4): void {
-    this.writeMat4(matrix);
-  }
-
-  /**
-   * Python-style string write method
-   * @param value - String to write
-   * @param encoding - Text encoding (default: 'ascii')
-   */
-  write_s(value: string, encoding: string = 'ascii'): void {
-    const bytes = this.encodeString(value, encoding);
-    this.writeU8(...Array.from(bytes));
-  }
-
-  // Missing Python methods
-
-  /**
-   * Reads a padded string, removing null bytes
+   * Reads a fixed-length string with null padding removed
    * @param length - Number of bytes to read
    * @param encoding - Text encoding (default: 'ascii')
-   * @returns Tuple-like array with single string
+   * @returns Tuple containing decoded string
    */
   read_s_padded(length: number, encoding: string = 'ascii'): [string] {
-    if (this.position + length > this.buffer.byteLength) {
-      throw new Error('Cannot read beyond end of stream');
-    }
-    
-    const bytes: number[] = [];
-    for (let i = 0; i < length; i++) {
-      const byte = this.readU8() as number;
-      if (byte !== 0) {
-        bytes.push(byte);
-      }
-    }
-    
-    const result = this.decodeString(new Uint8Array(bytes), encoding);
-    return [result];
+    const data = this.read(length);
+    const bytes = new Uint8Array(data);
+    // Remove null bytes
+    const filteredBytes = bytes.filter(b => b !== 0);
+    return [this.decodeString(new Uint8Array(filteredBytes), encoding)];
   }
 
   /**
    * Reads a 16-bit length-prefixed string
    * @param encoding - Text encoding (default: 'ascii')
-   * @returns Tuple-like array with single string
+   * @returns Tuple containing decoded string
    */
   read_s_sized16(encoding: string = 'ascii'): [string] {
-    const length = this.readU16() as number;
-    if (length === 0) {
-      return [''];
-    }
-    return this.read_s(length, encoding);
+    const [length] = this.read_u16(1);
+    const data = this.read(length);
+    const bytes = new Uint8Array(data);
+    return [this.decodeString(bytes, encoding)];
   }
 
   /**
    * Reads a 32-bit length-prefixed string
    * @param encoding - Text encoding (default: 'ascii')
-   * @returns Tuple-like array with single string
+   * @returns Tuple containing decoded string
    */
   read_s_sized32(encoding: string = 'ascii'): [string] {
-    const length = this.readU32() as number;
-    if (length === 0) {
-      return [''];
+    const [length] = this.read_u32(1);
+    const data = this.read(length);
+    const bytes = new Uint8Array(data);
+    return [this.decodeString(bytes, encoding)];
+  }
+
+  /**
+   * Reads a null-terminated string
+   * @returns Tuple containing decoded string
+   */
+  read_c_until0(): [string] {
+    let s = '';
+    while (this.position < this.buffer.byteLength) {
+      const [c] = this.read_u8(1);
+      if (c === 0) {
+        break;
+      }
+      s += String.fromCharCode(c);
     }
-    return this.read_s(length, encoding);
+    return [s];
   }
 
   /**
    * Reads characters separated by null bytes
    * @param length - Number of characters to read
-   * @returns Tuple-like array with single string
+   * @returns Tuple containing decoded string
    */
   read_c_sep_0(length: number): [string] {
-    let result = '';
+    let s = '';
     for (let i = 0; i < length; i++) {
-      const char = this.readU8() as number;
-      result += String.fromCharCode(char);
-      this.skip(1); // Skip null separator
+      const [c] = this.read_u8(1);
+      s += String.fromCharCode(c);
+      this.pad(1); // Skip null separator
     }
-    return [result];
+    return [s];
   }
 
+  // Write operations matching Python exactly
+
   /**
-   * Reads unsigned long (32-bit) for RST format
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array
+   * Writes using struct format string
+   * @param fmt - Struct format string
+   * @param values - Values to pack and write
    */
-  read_ul(count: number = 1): number[] {
-    return this.read_u32(count);
+  write_fmt(fmt: string, ...values: any[]): void {
+    const data = this.packStruct(fmt, values);
+    this.write(data);
   }
 
   /**
-   * Reads unsigned long long (64-bit) for RST format
-   * @param count - Number of values to read (default: 1)
-   * @returns Tuple-like array
+   * Writes raw bytes
+   * @param values - ArrayBuffer or Uint8Array to write
    */
-  read_ull(count: number = 1): number[] {
-    return this.read_u64(count);
+  write(values: ArrayBuffer | Uint8Array): void {
+    const bytes = values instanceof ArrayBuffer ? new Uint8Array(values) : values;
+    this.ensureCapacity(bytes.length);
+    
+    const targetView = new Uint8Array(this.buffer, this.position, bytes.length);
+    targetView.set(bytes);
+    this.position += bytes.length;
+    this.maxPosition = Math.max(this.maxPosition, this.position);
   }
 
-
-
-  // Additional Python-style write methods
+  /**
+   * Writes boolean value(s)
+   * @param values - Boolean values to write
+   */
+  write_b(...values: boolean[]): void {
+    for (const value of values) {
+      this.ensureCapacity(1);
+      this.view.setUint8(this.position, value ? 1 : 0);
+      this.position += 1;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
 
   /**
-   * Writes unsigned long (32-bit) for RST format
+   * Writes signed 8-bit integer(s)
+   * @param values - Values to write
+   */
+  write_i8(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(1);
+      this.view.setInt8(this.position, value);
+      this.position += 1;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes unsigned 8-bit integer(s)
+   * @param values - Values to write
+   */
+  write_u8(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(1);
+      this.view.setUint8(this.position, value);
+      this.position += 1;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes signed 16-bit integer(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_i16(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(2);
+      this.view.setInt16(this.position, value, true);
+      this.position += 2;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes unsigned 16-bit integer(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_u16(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(2);
+      this.view.setUint16(this.position, value, true);
+      this.position += 2;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes signed 32-bit integer(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_i32(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(4);
+      this.view.setInt32(this.position, value, true);
+      this.position += 4;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes unsigned 32-bit integer(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_u32(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(4);
+      this.view.setUint32(this.position, value, true);
+      this.position += 4;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes signed 64-bit integer(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_i64(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(8);
+      this.view.setBigInt64(this.position, BigInt(value), true);
+      this.position += 8;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes unsigned 64-bit integer(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_u64(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(8);
+      this.view.setBigUint64(this.position, BigInt(value), true);
+      this.position += 8;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes 32-bit float(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_f32(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(4);
+      this.view.setFloat32(this.position, value, true);
+      this.position += 4;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes 64-bit float(s) (little-endian)
+   * @param values - Values to write
+   */
+  write_f64(...values: number[]): void {
+    for (const value of values) {
+      this.ensureCapacity(8);
+      this.view.setFloat64(this.position, value, true);
+      this.position += 8;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes unsigned long(s) for RST format (little-endian)
    * @param values - Values to write
    */
   write_ul(...values: number[]): void {
-    this.write_u32(...values);
+    for (const value of values) {
+      this.ensureCapacity(4);
+      this.view.setUint32(this.position, value, true);
+      this.position += 4;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
   }
 
   /**
-   * Writes unsigned long long (64-bit) for RST format
+   * Writes unsigned long long(s) for RST format (little-endian)
    * @param values - Values to write
    */
   write_ull(...values: number[]): void {
-    this.write_u64(...values);
+    for (const value of values) {
+      this.ensureCapacity(8);
+      this.view.setBigUint64(this.position, BigInt(value), true);
+      this.position += 8;
+      this.maxPosition = Math.max(this.maxPosition, this.position);
+    }
+  }
+
+  /**
+   * Writes Vector2(s)
+   * @param values - Vector values to write
+   */
+  write_vec2(...values: Vector[]): void {
+    const floats: number[] = [];
+    for (const vec of values) {
+      floats.push(vec.x, vec.y);
+    }
+    this.write_f32(...floats);
+  }
+
+  /**
+   * Writes Vector3(s)
+   * @param values - Vector values to write
+   */
+  write_vec3(...values: Vector[]): void {
+    const floats: number[] = [];
+    for (const vec of values) {
+      floats.push(vec.x, vec.y, vec.z !== undefined ? vec.z : 0);
+    }
+    this.write_f32(...floats);
+  }
+
+  /**
+   * Writes Vector4(s)
+   * @param values - Vector values to write
+   */
+  write_vec4(...values: Vector[]): void {
+    const floats: number[] = [];
+    for (const vec of values) {
+      floats.push(
+        vec.x, 
+        vec.y, 
+        vec.z !== undefined ? vec.z : 0, 
+        vec.w !== undefined ? vec.w : 0
+      );
+    }
+    this.write_f32(...floats);
+  }
+
+  /**
+   * Writes Quaternion(s)
+   * @param values - Quaternion values to write
+   */
+  write_quat(...values: Quaternion[]): void {
+    const floats: number[] = [];
+    for (const quat of values) {
+      floats.push(quat.x, quat.y, quat.z, quat.w);
+    }
+    this.write_f32(...floats);
+  }
+
+  /**
+   * Writes Matrix4
+   * @param mtx4 - Matrix4 to write
+   */
+  write_mtx4(mtx4: Matrix4): void {
+    const floats: number[] = Array.from(mtx4);
+    this.write_f32(...floats);
+  }
+
+  /**
+   * Writes a string
+   * @param value - String to write
+   * @param encoding - Text encoding (default: 'ascii')
+   */
+  write_s(value: string, encoding: string = 'ascii'): void {
+    const bytes = this.encodeString(value, encoding);
+    this.write(bytes);
   }
 
   /**
@@ -1543,12 +1145,12 @@ export class BinStream {
     }
     
     const bytes = this.encodeString(value, encoding);
-    this.writeU8(...Array.from(bytes));
+    this.write(bytes);
     
     // Write null padding
     const paddingSize = length - bytes.length;
     for (let i = 0; i < paddingSize; i++) {
-      this.writeU8(0);
+      this.write_u8(0);
     }
   }
 
@@ -1559,8 +1161,8 @@ export class BinStream {
    */
   write_s_sized16(value: string, encoding: string = 'ascii'): void {
     const bytes = this.encodeString(value, encoding);
-    this.writeU16(bytes.length);
-    this.writeU8(...Array.from(bytes));
+    this.write_u16(bytes.length);
+    this.write(bytes);
   }
 
   /**
@@ -1570,8 +1172,8 @@ export class BinStream {
    */
   write_s_sized32(value: string, encoding: string = 'ascii'): void {
     const bytes = this.encodeString(value, encoding);
-    this.writeU32(bytes.length);
-    this.writeU8(...Array.from(bytes));
+    this.write_u32(bytes.length);
+    this.write(bytes);
   }
 
   /**
@@ -1580,9 +1182,123 @@ export class BinStream {
    */
   write_c_sep_0(value: string): void {
     for (const char of value) {
-      this.writeU8(char.charCodeAt(0));
-      this.writeU8(0); // Null separator
+      this.write_u8(char.charCodeAt(0));
+      this.write_u8(0); // Null separator
     }
   }
 
+  /**
+   * Gets the actual used size of the buffer (up to the highest written position)
+   * @returns Used size in bytes
+   */
+  getUsedSize(): number {
+    return this.isWritable ? this.maxPosition : this.buffer.byteLength;
+  }
+
+  /**
+   * Gets a copy of the buffer containing only the used portion
+   * @returns ArrayBuffer with used data
+   */
+  getUsedBuffer(): ArrayBuffer {
+    const usedSize = this.getUsedSize();
+    return this.buffer.slice(0, usedSize);
+  }
+
+  // Backward compatibility methods for tests
+
+  /**
+   * Backward compatibility - reads single U8 value
+   * @returns Single number
+   */
+  readU8(): number {
+    return this.read_u8(1)[0];
+  }
+
+  /**
+   * Backward compatibility - reads single U16 value
+   * @returns Single number
+   */
+  readU16(): number {
+    return this.read_u16(1)[0];
+  }
+
+  /**
+   * Backward compatibility - reads single U32 value
+   * @returns Single number
+   */
+  readU32(): number {
+    return this.read_u32(1)[0];
+  }
+
+  /**
+   * Backward compatibility - reads single U64 value
+   * @returns Single number
+   */
+  readU64(): number {
+    return this.read_u64(1)[0];
+  }
+
+  /**
+   * Backward compatibility - reads single F32 value
+   * @returns Single number
+   */
+  readF32(): number {
+    return this.read_f32(1)[0];
+  }
+
+  /**
+   * Backward compatibility - writes single U8 value
+   * @param values - Values to write
+   */
+  writeU8(...values: number[]): void {
+    this.write_u8(...values);
+  }
+
+  /**
+   * Backward compatibility - writes single U16 value
+   * @param values - Values to write
+   */
+  writeU16(...values: number[]): void {
+    this.write_u16(...values);
+  }
+
+  /**
+   * Backward compatibility - writes single U32 value
+   * @param values - Values to write
+   */
+  writeU32(...values: number[]): void {
+    this.write_u32(...values);
+  }
+
+  /**
+   * Backward compatibility - writes single U64 value
+   * @param values - Values to write
+   */
+  writeU64(...values: number[]): void {
+    this.write_u64(...values);
+  }
+
+  /**
+   * Backward compatibility - writes single F32 value
+   * @param values - Values to write
+   */
+  writeF32(...values: number[]): void {
+    this.write_f32(...values);
+  }
+
+  /**
+   * Backward compatibility - reads string
+   * @param size - Number of bytes to read
+   * @param encoding - Text encoding (default: 'utf-8')
+   * @param nullTerminated - Whether to stop at null terminator (default: false)
+   * @returns String value
+   */
+  readString(size: number, encoding: string = 'utf-8', nullTerminated: boolean = false): string {
+    const [result] = this.read_s(size, encoding);
+    if (nullTerminated) {
+      const nullIndex = result.indexOf('\0');
+      return nullIndex !== -1 ? result.substring(0, nullIndex) : result;
+    }
+    return result;
+  }
 }

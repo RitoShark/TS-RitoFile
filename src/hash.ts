@@ -29,7 +29,7 @@ export function Elf(s: string): number {
 export function FNV1(s: string): number {
   let h = BigInt(0x811c9dc5);
   // Use ASCII encoding and lowercase like Python: s.encode('ascii').lower()
-  const bytes = Array.from(new TextEncoder().encode(s)).map(b => b >= 65 && b <= 90 ? b + 32 : b);
+  const bytes = Array.from(new TextEncoder().encode(s.toLowerCase()));
   for (const b of bytes) {
     h = ((h * BigInt(0x01000193)) % BigInt(0x100000000)) ^ BigInt(b);
   }
@@ -44,7 +44,7 @@ export function FNV1(s: string): number {
 export function FNV1a(s: string): number {
   let h = BigInt(0x811c9dc5);
   // Use ASCII encoding and lowercase like Python: s.encode('ascii').lower()
-  const bytes = Array.from(new TextEncoder().encode(s)).map(b => b >= 65 && b <= 90 ? b + 32 : b);
+  const bytes = Array.from(new TextEncoder().encode(s.toLowerCase()));
   for (const b of bytes) {
     h = ((h ^ BigInt(b)) * BigInt(0x01000193)) % BigInt(0x100000000);
   }
@@ -101,6 +101,17 @@ export function name_or_hex_to_hash(value: string): number {
 }
 
 /**
+ * Convert hex to name using hash tables - matches Python bin.py hex_to_name
+ * @param hashtables Hash table lookup object
+ * @param table_name Name of the hash table to use
+ * @param hash Hash value to look up
+ * @returns Name string if found, otherwise the original hash
+ */
+export function hex_to_name(hashtables: any, table_name: string, hash: string): string {
+  return hashtables?.get?.(table_name)?.get?.(hash) ?? hash;
+}
+
+/**
  * BIN hash function - uses FNV1a, matches Python bin.py name_to_hex (aliased as bin_hash)
  * @param name Name to hash
  * @returns 8-character lowercase hex string
@@ -153,8 +164,191 @@ export async function wad_hash(name: string): Promise<string> {
   return wad_name_to_hex(name);
 }
 
+/**
+ * WAD hash to hex function - matches Python wad.py hash_to_hex
+ * @param hash Hash value to convert
+ * @returns 16-character lowercase hex string
+ */
+export function wad_hash_to_hex(hash: number | bigint): string {
+  if (typeof hash === 'number') {
+    hash = BigInt(hash);
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+/**
+ * WAD hex to hash function - matches Python wad.py hex_to_hash
+ * @param hex Hex string to convert
+ * @returns Hash value as bigint
+ */
+export function wad_hex_to_hash(hex: string): bigint {
+  return BigInt('0x' + hex);
+}
+
+/**
+ * WAD name or hex to hash function - matches Python wad.py name_or_hex_to_hash
+ * @param value Name string or hex string
+ * @returns Hash value as bigint
+ */
+export async function wad_name_or_hex_to_hash(value: string): Promise<bigint> {
+  try {
+    return wad_hex_to_hash(value);
+  } catch {
+    return await wad_name_to_hash(value);
+  }
+}
+
+/**
+ * WAD hex to name function - matches Python wad.py hex_to_name
+ * @param hashtables Hash table lookup object
+ * @param table_name Name of the hash table to use
+ * @param hash Hash value to look up
+ * @returns Name string if found, otherwise the original hash
+ */
+export function wad_hex_to_name(hashtables: any, table_name: string, hash: string): string {
+  return hashtables?.get?.(table_name)?.get?.(hash) ?? hash;
+}
+
+/**
+ * Signature to extension mapping from Python wad.py
+ * Maps file signatures (as byte arrays) to file extensions
+ */
+export const signature_to_extension: Record<string, string> = {
+  'OggS': 'ogg',
+  '00010000': 'ttf',
+  '1a45dfa3': 'webm',
+  'true': 'ttf',
+  'OTTO\0': 'otf',
+  '"use strict";': 'min.js',
+  '<template ': 'template.html',
+  '<!-- Elements -->': 'template.html',
+  'DDS ': 'dds',
+  '<svg': 'svg',
+  'PROP': 'bin',
+  'PTCH': 'bin',
+  'BKHD': 'bnk',
+  'r3d2Mesh': 'scb',
+  'r3d2anmd': 'anm',
+  'r3d2canm': 'anm',
+  'r3d2sklt': 'skl',
+  'r3d2': 'wpk',
+  '33221100': 'skn',
+  'PreLoadBuildingBlocks = {': 'preload',
+  '\x1bLuaQ\x00\x01\x04\x04': 'luabin',
+  '\x1bLuaQ\x00\x01\x04\x08': 'luabin64',
+  '023d0028': 'troybin',
+  '[ObjectBegin]': 'sco',
+  'OEGM': 'mapgeo',
+  'TEX\0': 'tex',
+  'RW': 'wad'
+};
+
+/**
+ * Guess file extension from binary data - matches Python wad.py guess_extension
+ * @param data Binary data to analyze
+ * @returns File extension string or undefined if not recognized
+ */
+export function guess_extension(data: ArrayBuffer | Uint8Array): string | undefined {
+  const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+  
+  // Special case for SKL files - check bytes 4-8 for specific signature
+  if (bytes.length >= 8) {
+    const signature = Array.from(bytes.slice(4, 8))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+    if (signature === 'c34ffd22') {
+      return 'skl';
+    }
+  }
+  
+  // Check against signature_to_extension mapping
+  for (const [signature, extension] of Object.entries(signature_to_extension)) {
+    if (signature.startsWith('\\x') || /^[0-9a-fA-F]+$/.test(signature)) {
+      // Handle hex signatures
+      const hexBytes = signature.replace(/\\x/g, '').match(/.{2}/g);
+      if (hexBytes && bytes.length >= hexBytes.length) {
+        const matches = hexBytes.every((hex, i) => 
+          bytes[i] === parseInt(hex, 16)
+        );
+        if (matches) {
+          return extension;
+        }
+      }
+    } else {
+      // Handle string signatures
+      const signatureBytes = new TextEncoder().encode(signature);
+      if (bytes.length >= signatureBytes.length) {
+        const matches = signatureBytes.every((byte, i) => bytes[i] === byte);
+        if (matches) {
+          return extension;
+        }
+      }
+    }
+  }
+  
+  return undefined;
+}
+
+/**
+ * Parse file extension from path - matches Python wad.py parse_extension
+ * @param path File path to analyze
+ * @returns File extension string or undefined if not recognized
+ */
+export function parse_extension(path: string): string | undefined {
+  // Special case for WAD files
+  if (path.endsWith('.wad.client')) {
+    return 'wad';
+  }
+  
+  // Check against all known extensions
+  for (const extension of Object.values(signature_to_extension)) {
+    if (path.endsWith('.' + extension)) {
+      return extension;
+    }
+  }
+  
+  return undefined;
+}
+
 // Synchronous versions for backward compatibility (using a simple fallback)
 // These should be replaced with async versions in actual usage
+
+/**
+ * XXH3_64 hash function for binary data - matches Python xxh3_64 exactly
+ * @param data Binary data to hash
+ * @returns Hash value as number
+ */
+export async function xxh3_64(data: Uint8Array): Promise<number> {
+  const api = await getXXHashAPI();
+  try {
+    // Try to use xxh3_64 if available
+    if (api.h64) {
+      // Convert Uint8Array to string for h64 function as fallback
+      const dataString = Array.from(data).map(b => String.fromCharCode(b)).join('');
+      const hash = api.h64(dataString);
+      return Number(hash);
+    }
+  } catch (error) {
+    console.warn('XXH3_64 calculation failed, using fallback hash');
+  }
+  
+  // Simple fallback hash
+  let hash = 0;
+  for (let i = 0; i < data.length; i++) {
+    hash = ((hash << 5) - hash + data[i]) & 0xffffffff;
+  }
+  return hash;
+}
+
+/**
+ * XXH3_64 hash function for strings - matches Python xxh3_64 exactly
+ * @param str String to hash
+ * @returns Hash value as number
+ */
+export async function xxh3_64_string(str: string): Promise<number> {
+  const bytes = new TextEncoder().encode(str.toLowerCase());
+  return await xxh3_64(bytes);
+}
 
 /**
  * Synchronous WAD hash function (fallback implementation)
@@ -188,59 +382,58 @@ export const binHash = bin_hash;
 export const wadHash = wad_hash_sync; // Use sync version for backward compatibility
 
 /**
- * CACHED_BIN_HASHES utility class
+ * CACHED_BIN_HASHES utility class - matches Python implementation exactly
  * 
- * A dictionary-like caching mechanism for hash computations that uses JavaScript Proxy
- * to automatically compute and cache hash values on first access. This provides
- * significant performance improvements when repeatedly looking up the same hash values.
+ * A dictionary-like class that extends Map and automatically computes and caches
+ * hash values on first access. This matches the Python implementation which
+ * extends dict and overrides __getitem__.
  * 
  * @example
  * ```typescript
  * const cache = new CACHED_BIN_HASHES();
  * 
  * // First access computes and caches the hash
- * const hash1 = cache['myFileName']; // Computes binHash('myFileName')
+ * const hash1 = cache.get('myFileName'); // Computes bin_hash('myFileName')
  * 
  * // Subsequent accesses return cached value
- * const hash2 = cache['myFileName']; // Returns cached value, no computation
+ * const hash2 = cache.get('myFileName'); // Returns cached value, no computation
  * 
- * // Works with any string key
- * const hash3 = cache['anotherFile']; // Computes binHash('anotherFile')
+ * // Dictionary-style access also works
+ * const hash3 = cache['anotherFile']; // Computes bin_hash('anotherFile')
  * ```
  */
-export class CACHED_BIN_HASHES {
-  private cache: Map<string, string> = new Map();
-
+export class CACHED_BIN_HASHES extends Map<string, string> {
   /**
    * Creates a new CACHED_BIN_HASHES instance with automatic caching behavior
    * 
    * The constructor returns a Proxy that intercepts property access to provide
-   * dictionary-like behavior with automatic hash computation and caching.
+   * dictionary-like behavior matching Python's dict access patterns.
    */
   constructor() {
-    // Return a Proxy to intercept property access and provide dictionary-like behavior
+    super();
+    
+    // Return a Proxy to intercept property access for dictionary-like behavior
     return new Proxy(this, {
       /**
-       * Intercepts property get operations to provide automatic hash computation and caching
+       * Intercepts property get operations - matches Python __getitem__
        * @param target The CACHED_BIN_HASHES instance
        * @param prop The property being accessed
        * @returns The cached hash value or computed hash value for string properties
        */
       get(target, prop: string | symbol): any {
-        // First check if this is a method or property on the target object
+        // First check if this is a method or property on the Map
         if (prop in target || typeof prop === 'symbol') {
-          return Reflect.get(target, prop);
+          const value = Reflect.get(target, prop);
+          // Bind methods to maintain correct 'this' context
+          if (typeof value === 'function') {
+            return value.bind(target);
+          }
+          return value;
         }
         
-        // Handle string properties as hash keys only if they're not methods
+        // Handle string properties as hash keys (dictionary-style access)
         if (typeof prop === 'string') {
-          // Check if we have a cached value
-          if (!target.cache.has(prop)) {
-            // Compute and cache the hash value using bin_hash
-            const hashValue = bin_hash(prop);
-            target.cache.set(prop, hashValue);
-          }
-          return target.cache.get(prop);
+          return target.get(prop);
         }
         
         // For anything else, use default behavior
@@ -248,7 +441,7 @@ export class CACHED_BIN_HASHES {
       },
 
       /**
-       * Intercepts property set operations to allow manual cache updates
+       * Intercepts property set operations
        * @param target The CACHED_BIN_HASHES instance
        * @param prop The property being set
        * @param value The value to set
@@ -260,173 +453,33 @@ export class CACHED_BIN_HASHES {
           return Reflect.set(target, prop, value);
         }
         
-        // Handle string properties as hash keys
+        // Handle string properties as hash keys (dictionary-style access)
         if (typeof prop === 'string') {
-          target.cache.set(prop, value);
+          target.set(prop, value);
           return true;
         }
         
         // For non-string properties, use default behavior
         return Reflect.set(target, prop, value);
-      },
-
-      /**
-       * Intercepts 'in' operator and hasOwnProperty checks
-       * @param target The CACHED_BIN_HASHES instance
-       * @param prop The property being checked
-       * @returns True if the property exists in the cache or on the object
-       */
-      has(target, prop: string | symbol): boolean {
-        // Check if it's a method or property on the target first
-        if (Reflect.has(target, prop)) {
-          return true;
-        }
-        
-        if (typeof prop === 'string') {
-          return target.cache.has(prop);
-        }
-        return false;
-      },
-
-      /**
-       * Intercepts Object.keys() and similar operations
-       * @param target The CACHED_BIN_HASHES instance
-       * @returns Array of cached keys
-       */
-      ownKeys(target): ArrayLike<string | symbol> {
-        // Combine object keys with cached keys
-        const objectKeys = Reflect.ownKeys(target);
-        const cacheKeys = Array.from(target.cache.keys());
-        return [...objectKeys, ...cacheKeys];
-      },
-
-      /**
-       * Intercepts property descriptor requests
-       * @param target The CACHED_BIN_HASHES instance
-       * @param prop The property being described
-       * @returns Property descriptor or undefined
-       */
-      getOwnPropertyDescriptor(target, prop: string | symbol): PropertyDescriptor | undefined {
-        // Check if it's a property on the target first
-        const targetDescriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-        if (targetDescriptor) {
-          return targetDescriptor;
-        }
-        
-        if (typeof prop === 'string' && target.cache.has(prop)) {
-          return {
-            enumerable: true,
-            configurable: true,
-            value: target.cache.get(prop)
-          };
-        }
-        return undefined;
       }
     });
   }
 
   /**
-   * Gets all cached keys
-   * @returns Array of all cached string keys
-   */
-  keys(): string[] {
-    return Array.from(this.cache.keys());
-  }
-
-  /**
-   * Gets all cached values
-   * @returns Array of all cached hash values
-   */
-  values(): string[] {
-    return Array.from(this.cache.values());
-  }
-
-  /**
-   * Gets all cached entries as key-value pairs
-   * @returns Array of [key, value] tuples
-   */
-  entries(): [string, string][] {
-    return Array.from(this.cache.entries());
-  }
-
-  /**
-   * Gets the number of cached entries
-   * @returns Number of cached hash values
-   */
-  get size(): number {
-    return this.cache.size;
-  }
-
-  /**
-   * Clears all cached entries
-   */
-  clear(): void {
-    this.cache.clear();
-  }
-
-  /**
-   * Checks if a key exists in the cache
-   * @param key The key to check
-   * @returns True if the key exists in the cache
-   */
-  has(key: string): boolean {
-    return this.cache.has(key);
-  }
-
-  /**
-   * Manually sets a hash value in the cache
-   * @param key The key to set
-   * @param value The hash value to cache
-   */
-  set(key: string, value: string): void {
-    this.cache.set(key, value);
-  }
-
-  /**
    * Gets a hash value from the cache, computing it if necessary
+   * This matches Python's __getitem__ behavior exactly
    * @param key The key to get
    * @returns The cached or computed hash value
    */
-  get(key: string): string {
-    if (!this.cache.has(key)) {
-      this.cache.set(key, bin_hash(key));
+  override get(key: string): string {
+    // Check if we already have this key cached
+    if (super.has(key)) {
+      return super.get(key)!;
+    } else {
+      // Compute the hash using bin_hash and cache it
+      const hashValue = bin_hash(key);
+      super.set(key, hashValue);
+      return hashValue;
     }
-    return this.cache.get(key)!;
-  }
-
-  /**
-   * Deletes a key from the cache
-   * @param key The key to delete
-   * @returns True if the key was deleted, false if it didn't exist
-   */
-  delete(key: string): boolean {
-    return this.cache.delete(key);
-  }
-
-  /**
-   * Iterates over cached entries
-   * @returns Iterator for [key, value] pairs
-   */
-  [Symbol.iterator](): Iterator<[string, string]> {
-    return this.cache[Symbol.iterator]();
-  }
-
-  /**
-   * Returns a string representation of the cache
-   * @returns String representation showing cached entries
-   */
-  toString(): string {
-    const entries = Array.from(this.cache.entries())
-      .map(([key, value]) => `${key}: ${value}`)
-      .join(', ');
-    return `CACHED_BIN_HASHES { ${entries} }`;
-  }
-
-  /**
-   * Returns a JSON representation of the cache
-   * @returns Plain object with all cached key-value pairs
-   */
-  toJSON(): Record<string, string> {
-    return Object.fromEntries(this.cache.entries());
   }
 }

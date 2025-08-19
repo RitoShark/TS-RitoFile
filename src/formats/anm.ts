@@ -1,8 +1,8 @@
 // ANM file format handler
 import { Vector, Quaternion } from '../structs';
 import { BinStream } from '../stream';
-import { WrongFileSignatureError, UnsupportedFileVersionError, ANMError } from '../errors';
 import { elf } from '../hash';
+import { ANMError, UnsupportedFileVersionError, WrongSignatureFileError } from '../errors';
 
 /**
  * Represents error metrics for animation compression
@@ -20,7 +20,7 @@ export class ANMErrorMetric {
   /**
    * Converts the error metric to a JSON representation - matches Python __json__
    */
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       margin: this.margin,
       discontinuity_threshold: this.discontinuity_threshold
@@ -46,7 +46,7 @@ export class ANMPose {
   /**
    * Converts the pose to a JSON representation - matches Python __json__
    */
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       translate: this.translate,
       rotate: this.rotate,
@@ -61,17 +61,17 @@ export class ANMPose {
 export class ANMTrack {
   // Python __slots__ equivalent properties
   joint_hash?: number;
-  poses: Record<number, ANMPose> = {};
+  poses?: Record<number, ANMPose>;
 
   constructor(joint_hash?: number, poses?: Record<number, ANMPose>) {
     this.joint_hash = joint_hash;
-    this.poses = poses || {};
+    this.poses = poses;
   }
 
   /**
    * Converts the track to a JSON representation - matches Python __json__
    */
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       joint_hash: this.joint_hash,
       poses: this.poses
@@ -89,31 +89,23 @@ export class ANMHepler {
    * @returns Decompressed quaternion
    */
   static decompress_quat(bytes: Uint8Array): Quaternion {
-    if (bytes.length !== 6) {
-      throw new Error('Quaternion compression requires exactly 6 bytes');
-    }
-
-    const first = bytes[0]! | (bytes[1]! << 8);
-    const second = bytes[2]! | (bytes[3]! << 8);
-    const third = bytes[4]! | (bytes[5]! << 8);
-    
-    // Use BigInt for proper 48-bit operations
-    const bits = BigInt(first) | (BigInt(second) << 16n) | (BigInt(third) << 32n);
-    
-    const maxIndex = Number((bits >> 45n) & 3n);
-    const oneDivSqrt2 = 0.70710678118;
-    const sqrt2Div32767 = 0.00004315969;
-    
-    const a = Number((bits >> 30n) & 32767n) * sqrt2Div32767 - oneDivSqrt2;
-    const b = Number((bits >> 15n) & 32767n) * sqrt2Div32767 - oneDivSqrt2;
-    const c = Number(bits & 32767n) * sqrt2Div32767 - oneDivSqrt2;
+    const first = bytes[0] | (bytes[1] << 8);
+    const second = bytes[2] | (bytes[3] << 8);
+    const third = bytes[4] | (bytes[5] << 8);
+    const bits = first | (second << 16) | (third << 32);
+    const max_index = (bits >> 45) & 3;
+    const one_div_sqrt2 = 0.70710678118;
+    const sqrt2_div_32767 = 0.00004315969;
+    const a = ((bits >> 30) & 32767) * sqrt2_div_32767 - one_div_sqrt2;
+    const b = ((bits >> 15) & 32767) * sqrt2_div_32767 - one_div_sqrt2;
+    const c = (bits & 32767) * sqrt2_div_32767 - one_div_sqrt2;
     const d = Math.sqrt(Math.max(0.0, 1.0 - (a * a + b * b + c * c)));
     
-    if (maxIndex === 0) {
+    if (max_index === 0) {
       return new Quaternion(d, a, b, c);
-    } else if (maxIndex === 1) {
+    } else if (max_index === 1) {
       return new Quaternion(a, d, b, c);
-    } else if (maxIndex === 2) {
+    } else if (max_index === 2) {
       return new Quaternion(a, b, d, c);
     } else {
       return new Quaternion(a, b, c, d);
@@ -126,52 +118,48 @@ export class ANMHepler {
    * @returns 6 bytes of compressed data
    */
   static compress_quat(quat: Quaternion): Uint8Array {
-    const sqrt2 = 1.41421356237;
-    let maxIndex = 3;
-    const absX = Math.abs(quat.x);
-    const absY = Math.abs(quat.y);
-    const absZ = Math.abs(quat.z);
-    const absW = Math.abs(quat.w);
+    const sqrt_2 = 1.41421356237;
+    let max_index = 3;
+    const abs_x = Math.abs(quat.x);
+    const abs_y = Math.abs(quat.y);
+    const abs_z = Math.abs(quat.z);
+    const abs_w = Math.abs(quat.w);
     
-    // Create a copy to avoid modifying the original
-    let workingQuat = new Quaternion(quat.x, quat.y, quat.z, quat.w);
-    
-    if (absX >= absW && absX >= absY && absX >= absZ) {
-      maxIndex = 0;
-      if (workingQuat.x < 0) {
-        workingQuat = workingQuat.multiply(-1);
+    if (abs_x >= abs_w && abs_x >= abs_y && abs_x >= abs_z) {
+      max_index = 0;
+      if (quat.x < 0) {
+        quat = quat.multiply(-1);
       }
-    } else if (absY >= absW && absY >= absX && absY >= absZ) {
-      maxIndex = 1;
-      if (workingQuat.y < 0) {
-        workingQuat = workingQuat.multiply(-1);
+    } else if (abs_y >= abs_w && abs_y >= abs_x && abs_y >= abs_z) {
+      max_index = 1;
+      if (quat.y < 0) {
+        quat = quat.multiply(-1);
       }
-    } else if (absZ >= absW && absZ >= absX && absZ >= absY) {
-      maxIndex = 2;
-      if (workingQuat.z < 0) {
-        workingQuat = workingQuat.multiply(-1);
+    } else if (abs_z >= abs_w && abs_z >= abs_x && abs_z >= abs_y) {
+      max_index = 2;
+      if (quat.z < 0) {
+        quat = quat.multiply(-1);
       }
-    } else if (workingQuat.w < 0) {
-      workingQuat = workingQuat.multiply(-1);
+    } else if (quat.w < 0) {
+      quat = quat.multiply(-1);
     }
     
-    // Use BigInt for proper 48-bit operations
-    let bits = BigInt(maxIndex) << 45n;
-    const quatValues = [workingQuat.x, workingQuat.y, workingQuat.z, workingQuat.w];
-    let compressedIndex = 0;
+    let bits = max_index << 45;
+    const quatvalues = [quat.x, quat.y, quat.z, quat.w];
+    let compressed_index = 0;
     
     for (let i = 0; i < 4; i++) {
-      if (i === maxIndex) {
+      if (i === max_index) {
         continue;
       }
-      const temp = Math.round(16383.5 * (sqrt2 * quatValues[i]! + 1.0));
-      bits |= BigInt(temp & 32767) << BigInt(30 - 15 * compressedIndex);
-      compressedIndex++;
+      const temp = Math.round(16383.5 * (sqrt_2 * quatvalues[i] + 1.0));
+      bits |= (temp & 32767) << (30 - 15 * compressed_index);
+      compressed_index += 1;
     }
     
     const compressed = new Uint8Array(6);
     for (let i = 0; i < 6; i++) {
-      compressed[i] = Number((bits >> BigInt(8 * i)) & 255n);
+      compressed[i] = (bits >> (8 * i)) & 255;
     }
     
     return compressed;
@@ -185,119 +173,121 @@ export class ANMHepler {
    * @returns Decompressed vector
    */
   static decompress_vec3(min: Vector, max: Vector, bytes: Uint8Array): Vector {
-    if (bytes.length !== 6) {
-      throw new Error('Vector3 compression requires exactly 6 bytes');
-    }
-
     return new Vector(
-      (max.x - min.x) / 65535.0 * (bytes[0]! | (bytes[1]! << 8)) + min.x,
-      (max.y - min.y) / 65535.0 * (bytes[2]! | (bytes[3]! << 8)) + min.y,
-      (max.z! - min.z!) / 65535.0 * (bytes[4]! | (bytes[5]! << 8)) + min.z!
+      (max.x - min.x) / 65535.0 * (bytes[0] | (bytes[1] << 8)) + min.x,
+      (max.y - min.y) / 65535.0 * (bytes[2] | (bytes[3] << 8)) + min.y,
+      (max.z! - min.z!) / 65535.0 * (bytes[4] | (bytes[5] << 8)) + min.z!
     );
-  }
-
-  /**
+  }  /*
+*
    * Evaluates all frames for compressed animations by interpolating between keyframes
    * @param anm - ANM instance to process
    */
   static evaluate_all_frames(anm: ANM): void {
-    for (const track of anm.tracks) {
-      // Sort poses by time
-      const sortedTimes = Array.from(track.poses.keys()).sort((a, b) => a - b);
-      const sortedPoses = new Map<number, ANMPose>();
-      for (const time of sortedTimes) {
-        sortedPoses.set(time, track.poses.get(time)!);
-      }
-      track.poses = sortedPoses;
-
+    // compressed anm need this
+    for (const track of anm.tracks!) {
+      track.poses = Object.fromEntries(
+        Object.entries(track.poses!).sort(([a], [b]) => Number(a) - Number(b))
+      );
+      
       for (let frame = 0; frame < anm.duration!; frame++) {
-        // Find left and right keyframes for each transform type
-        let leftTranslate: number | null = null;
-        let rightTranslate: number | null = null;
-        let leftScale: number | null = null;
-        let rightScale: number | null = null;
-        let leftRotate: number | null = null;
-        let rightRotate: number | null = null;
-
-        for (const time of sortedTimes) {
-          const pose = track.poses.get(time)!;
-          
+        // find left right translate, rotate, scale frames
+        let left_translate: number | null = null;
+        let right_translate: number | null = null;
+        let left_scale: number | null = null;
+        let right_scale: number | null = null;
+        let left_rotate: number | null = null;
+        let right_rotate: number | null = null;
+        
+        for (const time_str of Object.keys(track.poses!)) {
+          const time = Number(time_str);
           if (time <= frame) {
-            if (pose.translate !== undefined) leftTranslate = time;
-            if (pose.scale !== undefined) leftScale = time;
-            if (pose.rotate !== undefined) leftRotate = time;
+            if (track.poses![time].translate != null) {
+              left_translate = time;
+            }
+            if (track.poses![time].scale != null) {
+              left_scale = time;
+            }
+            if (track.poses![time].rotate != null) {
+              left_rotate = time;
+            }
           }
-          
           if (time >= frame) {
-            if (pose.translate !== undefined && rightTranslate === null) rightTranslate = time;
-            if (pose.scale !== undefined && rightScale === null) rightScale = time;
-            if (pose.rotate !== undefined && rightRotate === null) rightRotate = time;
+            if (track.poses![time].translate != null && right_translate == null) {
+              right_translate = time;
+            }
+            if (track.poses![time].scale != null && right_scale == null) {
+              right_scale = time;
+            }
+            if (track.poses![time].rotate != null && right_rotate == null) {
+              right_rotate = time;
+            }
           }
-          
-          if (leftTranslate !== null && rightTranslate !== null && 
-              leftScale !== null && rightScale !== null && 
-              leftRotate !== null && rightRotate !== null) {
+          if (left_translate != null && right_translate != null && left_scale != null && right_scale != null && left_rotate != null && right_rotate != null) {
             break;
           }
         }
-
-        // Create pose if it doesn't exist
-        if (!track.poses.has(frame)) {
-          track.poses.set(frame, new ANMPose());
+        
+        // create pose if empty
+        if (!(frame in track.poses!)) {
+          track.poses![frame] = new ANMPose();
         }
-        const pose = track.poses.get(frame)!;
-
-        // Evaluate translate if needed
-        if (frame !== leftTranslate && frame !== rightTranslate) {
-          if (leftTranslate === null || rightTranslate === null) {
-            if (leftTranslate === null && rightTranslate === null) {
-              throw new ANMError(`Evaluate translate: left: ${leftTranslate}, right: ${rightTranslate}`, 'Write');
-            } else if (leftTranslate === null) {
-              pose.translate = track.poses.get(rightTranslate!)!.translate;
-            } else if (rightTranslate === null) {
-              pose.translate = track.poses.get(leftTranslate)!.translate;
+        const pose = track.poses![frame];
+        
+        // evaluate translate if need
+        if (frame != left_translate && frame != right_translate) {
+          if (left_translate == null || right_translate == null) {
+            if (left_translate == null && right_translate == null) {
+              throw new ANMError(`Evaluate translate: left: ${left_translate}, right: ${right_translate}.`, 'Write');
+            } else if (left_translate == null) {
+              pose.translate = track.poses![right_translate!].translate;
+            } else if (right_translate == null) {
+              pose.translate = track.poses![left_translate].translate;
             }
           } else {
-            const leftPose = track.poses.get(leftTranslate)!;
-            const rightPose = track.poses.get(rightTranslate)!;
-            const weight = (frame - leftTranslate) / (rightTranslate - leftTranslate);
-            pose.translate = Vector.lerp(leftPose.translate!, rightPose.translate!, weight);
+            pose.translate = Vector.lerp(
+              track.poses![left_translate].translate!,
+              track.poses![right_translate].translate!,
+              (frame - left_translate) / (right_translate - left_translate)
+            );
           }
         }
-
-        // Evaluate scale if needed
-        if (frame !== leftScale && frame !== rightScale) {
-          if (leftScale === null || rightScale === null) {
-            if (leftScale === null && rightScale === null) {
-              throw new ANMError(`Evaluate scale: left: ${leftScale}, right: ${rightScale}`, 'Write');
-            } else if (leftScale === null) {
-              pose.scale = track.poses.get(rightScale!)!.scale;
-            } else if (rightScale === null) {
-              pose.scale = track.poses.get(leftScale)!.scale;
+        
+        // evaluate scale if need
+        if (frame != left_scale && frame != right_scale) {
+          if (left_scale == null || right_scale == null) {
+            if (left_scale == null && right_scale == null) {
+              throw new ANMError(`Evaluate scale: left: ${left_scale}, right: ${right_scale}.`, 'Write');
+            } else if (left_scale == null) {
+              pose.scale = track.poses![right_scale!].scale;
+            } else if (right_scale == null) {
+              pose.scale = track.poses![left_scale].scale;
             }
           } else {
-            const leftPose = track.poses.get(leftScale)!;
-            const rightPose = track.poses.get(rightScale)!;
-            const weight = (frame - leftScale) / (rightScale - leftScale);
-            pose.scale = Vector.lerp(leftPose.scale!, rightPose.scale!, weight);
+            pose.scale = Vector.lerp(
+              track.poses![left_scale].scale!,
+              track.poses![right_scale].scale!,
+              (frame - left_scale) / (right_scale - left_scale)
+            );
           }
         }
-
-        // Evaluate rotate if needed
-        if (frame !== leftRotate && frame !== rightRotate) {
-          if (leftRotate === null || rightRotate === null) {
-            if (leftRotate === null && rightRotate === null) {
-              throw new ANMError(`Evaluate rotate: left: ${leftRotate}, right: ${rightRotate}`, 'Write');
-            } else if (leftRotate === null) {
-              pose.rotate = track.poses.get(rightRotate!)!.rotate;
-            } else if (rightRotate === null) {
-              pose.rotate = track.poses.get(leftRotate)!.rotate;
+        
+        // evaluate rotate if need
+        if (frame != left_rotate && frame != right_rotate) {
+          if (left_rotate == null || right_rotate == null) {
+            if (left_rotate == null && right_rotate == null) {
+              throw new ANMError(`Evaluate rotate: left: ${left_rotate}, right: ${right_rotate}.`, 'Write');
+            } else if (left_rotate == null) {
+              pose.rotate = track.poses![right_rotate!].rotate;
+            } else if (right_rotate == null) {
+              pose.rotate = track.poses![left_rotate].rotate;
             }
           } else {
-            const leftPose = track.poses.get(leftRotate)!;
-            const rightPose = track.poses.get(rightRotate)!;
-            const weight = (frame - leftRotate) / (rightRotate - leftRotate);
-            pose.rotate = Quaternion.slerp(leftPose.rotate!, rightPose.rotate!, weight);
+            pose.rotate = Quaternion.slerp(
+              track.poses![left_rotate].rotate!,
+              track.poses![right_rotate].rotate!,
+              (frame - left_rotate) / (right_rotate - left_rotate)
+            );
           }
         }
       }
@@ -310,89 +300,88 @@ export class ANMHepler {
    * @returns Tuple of [unique vectors, unique quaternions, frame data]
    */
   static build_uni_vecs_quats_frames(anm: ANM): [Vector[], Quaternion[], Array<[number, number, number]>] {
-    const uniVecs: Vector[] = [];
-    let uniVecCount = 0;
-    const uniQuats: Quaternion[] = [];
-    let uniQuatCount = 0;
-    const trackCount = anm.tracks.length;
-    const frames: Array<[number, number, number]> = new Array(anm.duration! * trackCount);
+    // build uni vecs, uni quats, frame data
+    const uni_vecs: Vector[] = [];
+    let uni_vec_count = 0;
+    const uni_quats: Quaternion[] = [];
+    let uni_quat_count = 0;
+    const track_count = anm.tracks!.length;
+    const frames: Array<[number, number, number]> = new Array(anm.duration! * track_count);
+    const vec_tol_right = 0.05;
+    const vec_tol_left = -vec_tol_right;
+    const quat_tol_right = 0.005;
+    const quat_tol_left = -quat_tol_right;
     
-    const vecTolRight = 0.05;
-    const vecTolLeft = -vecTolRight;
-    const quatTolRight = 0.005;
-    const quatTolLeft = -quatTolRight;
-
-    for (let t = 0; t < anm.tracks.length; t++) {
-      const track = anm.tracks[t]!;
-      
+    for (let t = 0; t < anm.tracks!.length; t++) {
+      const track = anm.tracks![t];
       for (let f = 0; f < anm.duration!; f++) {
-        const pose = track.poses.get(f)!;
-        const translate = pose.translate!;
-        const rotate = pose.rotate!;
-        const scale = pose.scale!;
-
-        // Find or add translate vector
-        let translateIndex = -1;
-        for (let vecIndex = 0; vecIndex < uniVecs.length; vecIndex++) {
-          const vec = uniVecs[vecIndex]!;
-          if (vecTolLeft < translate.x - vec.x && translate.x - vec.x < vecTolRight &&
-              vecTolLeft < translate.y - vec.y && translate.y - vec.y < vecTolRight &&
-              vecTolLeft < translate.z! - vec.z! && translate.z! - vec.z! < vecTolRight) {
-            translateIndex = vecIndex;
+        const translate = track.poses![f].translate!;
+        const rotate = track.poses![f].rotate!;
+        const scale = track.poses![f].scale!;
+        
+        // translate check
+        let translate_index = -1;
+        for (let vec_index = 0; vec_index < uni_vecs.length; vec_index++) {
+          const vec = uni_vecs[vec_index];
+          if (vec_tol_left < translate.x - vec.x && translate.x - vec.x < vec_tol_right && 
+              vec_tol_left < translate.y - vec.y && translate.y - vec.y < vec_tol_right && 
+              vec_tol_left < translate.z! - vec.z! && translate.z! - vec.z! < vec_tol_right) {
+            translate_index = vec_index;
             break;
           }
         }
-        if (translateIndex === -1) {
-          uniVecs.push(translate);
-          translateIndex = uniVecCount;
-          uniVecCount++;
+        if (translate_index === -1) {
+          uni_vecs.push(translate);
+          translate_index = uni_vec_count;
+          uni_vec_count += 1;
         }
-
-        // Find or add scale vector
-        let scaleIndex = -1;
-        for (let vecIndex = 0; vecIndex < uniVecs.length; vecIndex++) {
-          const vec = uniVecs[vecIndex]!;
-          if (vecTolLeft < scale.x - vec.x && scale.x - vec.x < vecTolRight &&
-              vecTolLeft < scale.y - vec.y && scale.y - vec.y < vecTolRight &&
-              vecTolLeft < scale.z! - vec.z! && scale.z! - vec.z! < vecTolRight) {
-            scaleIndex = vecIndex;
+        
+        // scale check
+        let scale_index = -1;
+        for (let vec_index = 0; vec_index < uni_vecs.length; vec_index++) {
+          const vec = uni_vecs[vec_index];
+          if (vec_tol_left < scale.x - vec.x && scale.x - vec.x < vec_tol_right && 
+              vec_tol_left < scale.y - vec.y && scale.y - vec.y < vec_tol_right && 
+              vec_tol_left < scale.z! - vec.z! && scale.z! - vec.z! < vec_tol_right) {
+            scale_index = vec_index;
             break;
           }
         }
-        if (scaleIndex === -1) {
-          uniVecs.push(scale);
-          scaleIndex = uniVecCount;
-          uniVecCount++;
+        if (scale_index === -1) {
+          uni_vecs.push(scale);
+          scale_index = uni_vec_count;
+          uni_vec_count += 1;
         }
-
-        // Find or add rotate quaternion
-        let rotateIndex = -1;
-        for (let quatIndex = 0; quatIndex < uniQuats.length; quatIndex++) {
-          const quat = uniQuats[quatIndex]!;
-          if (quatTolLeft < rotate.x - quat.x && rotate.x - quat.x < quatTolRight &&
-              quatTolLeft < rotate.y - quat.y && rotate.y - quat.y < quatTolRight &&
-              quatTolLeft < rotate.z - quat.z && rotate.z - quat.z < quatTolRight &&
-              quatTolLeft < rotate.w - quat.w && rotate.w - quat.w < quatTolRight) {
-            rotateIndex = quatIndex;
+        
+        // rotate check
+        let rotate_index = -1;
+        for (let quat_index = 0; quat_index < uni_quats.length; quat_index++) {
+          const quat = uni_quats[quat_index];
+          if (quat_tol_left < rotate.x - quat.x && rotate.x - quat.x < quat_tol_right && 
+              quat_tol_left < rotate.y - quat.y && rotate.y - quat.y < quat_tol_right && 
+              quat_tol_left < rotate.z - quat.z && rotate.z - quat.z < quat_tol_right && 
+              quat_tol_left < rotate.w - quat.w && rotate.w - quat.w < quat_tol_right) {
+            rotate_index = quat_index;
             break;
           }
         }
-        if (rotateIndex === -1) {
-          uniQuats.push(rotate);
-          rotateIndex = uniQuatCount;
-          uniQuatCount++;
+        if (rotate_index === -1) {
+          uni_quats.push(rotate);
+          rotate_index = uni_quat_count;
+          uni_quat_count += 1;
         }
-
-        // Add to frame data
-        frames[f * trackCount + t] = [translateIndex, scaleIndex, rotateIndex];
+        
+        // add to frame
+        frames[f * track_count + t] = [translate_index, scale_index, rotate_index];
       }
     }
-
-    return [uniVecs, uniQuats, frames];
+    
+    return [uni_vecs, uni_quats, frames];
   }
-}/**
- *
- Represents an Animation (ANM) file from League of Legends
+}
+
+/**
+ * Represents an Animation (ANM) file from League of Legends
  */
 export class ANM {
   // Python __slots__ equivalent properties
@@ -405,7 +394,7 @@ export class ANM {
   duration?: number;
   fps?: number;
   error_metrics?: Record<string, ANMErrorMetric>;
-  tracks: ANMTrack[] = [];
+  tracks?: ANMTrack[];
 
   constructor(
     signature?: string,
@@ -428,433 +417,13 @@ export class ANM {
     this.duration = duration;
     this.fps = fps;
     this.error_metrics = error_metrics;
-    this.tracks = tracks || [];
-  }
-
-  /**
-   * Reads an ANM file and initializes all fields
-   * @param path - File path (used for error messages)
-   * @param raw - Raw binary data as ArrayBuffer, Uint8Array, or Buffer
-   */
-  read(path: string, raw?: ArrayBuffer | Uint8Array | Buffer): void {
-    if (!raw) {
-      throw new Error('Raw data is required for reading ANM files');
-    }
-
-    const bs = new BinStream(raw);
-    
-    // Read signature
-    const signatureBytes = bs.readString(8, 'ascii');
-    this.signature = signatureBytes;
-    
-    // Read version
-    this.version = bs.readU32() as number;
-
-    if (this.signature === 'r3d2canm') {
-      // Compressed format
-      this.readCompressed(bs);
-    } else if (this.signature === 'r3d2anmd') {
-      // Uncompressed format
-      if (this.version === 5) {
-        this.readVersion5(bs);
-      } else if (this.version === 4) {
-        this.readVersion4(bs);
-      } else if (this.version === 3) {
-        this.readVersion3(bs);
-      } else {
-        throw new UnsupportedFileVersionError('ANM', path, this.version);
-      }
-    } else {
-      throw new WrongFileSignatureError('ANM', path, this.signature || 'unknown');
-    }
-  }
-
-  /**
-   * Reads compressed ANM format (r3d2canm)
-   * @param bs - Binary stream
-   */
-  private readCompressed(bs: BinStream): void {
-    // Read header
-    [this.file_size, this.format_token, this.flags1] = bs.read_u32(3);
-    const [track_count, frame_count] = bs.read_u32(2);
-    
-    bs.pad(4); // Jump cache count
-    
-    const [max_time, fps_value] = bs.read_f32(2);
-    this.fps = fps_value;
-    this.duration = (max_time + 1) * this.fps;
-
-    // Read error metrics
-    this.error_metrics = {
-      rotate: new ANMErrorMetric(),
-      translate: new ANMErrorMetric(),
-      scale: new ANMErrorMetric()
-    };
-    
-    [this.error_metrics.rotate.margin, this.error_metrics.rotate.discontinuity_threshold] = bs.read_f32(2);
-    [this.error_metrics.translate.margin, this.error_metrics.translate.discontinuity_threshold] = bs.read_f32(2);
-    [this.error_metrics.scale.margin, this.error_metrics.scale.discontinuity_threshold] = bs.read_f32(2);
-
-    const [translateMin, translateMax, scaleMin, scaleMax] = bs.readVec3(4) as Vector[];
-
-    // Read offsets
-    const [framesOffset, , jointHashesOffset] = bs.readI32(3) as number[];
-    
-    if (framesOffset <= 0) {
-      throw new ANMError('File does not contain frames.', 'Read', path);
-    }
-    if (jointHashesOffset <= 0) {
-      throw new ANMError('File does not contain joint hashes.', 'Read', path);
-    }
-
-    // Read joint hashes
-    bs.seek(jointHashesOffset + 12);
-    const jointHashes = bs.readU32(trackCount) as number[];
-
-    // Create tracks
-    this.tracks = [];
-    for (let i = 0; i < trackCount; i++) {
-      const track = new ANMTrack();
-      track.jointHash = jointHashes[i];
-      track.poses = new Map();
-      this.tracks.push(track);
-    }
-
-    // Read frames
-    bs.seek(framesOffset + 12);
-    for (let i = 0; i < frameCount; i++) {
-      const [compressedTime, bits] = bs.readU16(2) as number[];
-      const compressedTransform = new Uint8Array(6);
-      for (let j = 0; j < 6; j++) {
-        compressedTransform[j] = bs.readU8() as number;
-      }
-
-      // Parse track
-      const jointHash = jointHashes[bits & 16383]!;
-      let matchTrack: ANMTrack | null = null;
-      for (const track of this.tracks) {
-        if (track.jointHash === jointHash) {
-          matchTrack = track;
-          break;
-        }
-      }
-      
-      if (matchTrack === null) {
-        // This frame has wrong joint hash?
-        continue;
-      }
-
-      // Parse pose
-      const time = (compressedTime / 65535.0 * maxTime) * this.fps;
-      let pose: ANMPose;
-      if (matchTrack.poses.has(time)) {
-        pose = matchTrack.poses.get(time)!;
-      } else {
-        pose = new ANMPose();
-        matchTrack.poses.set(time, pose);
-      }
-
-      // Decompress pose data
-      const transformType = bits >> 14;
-      if (transformType === 0) {
-        pose.rotate = ANMHepler.decompress_quat(compressedTransform);
-      } else if (transformType === 1) {
-        pose.translate = ANMHepler.decompress_vec3(translateMin!, translateMax!, compressedTransform);
-      } else if (transformType === 2) {
-        pose.scale = ANMHepler.decompress_vec3(scaleMin!, scaleMax!, compressedTransform);
-      } else {
-        throw new ANMError(`Unknown compressed transform type: ${transformType}.`, 'Read', path);
-      }
-    }
-  }
-
-  /**
-   * Reads ANM version 5 format
-   * @param bs - Binary stream
-   */
-  private readVersion5(bs: BinStream): void {
-    // Read headers
-    [this.fileSize, this.formatToken, this.flags1, this.flags2] = bs.readU32(4) as number[];
-    const [trackCount, frameCount] = bs.readU32(2) as number[];
-    const frameDuration = bs.readF32() as number;
-    this.fps = 1 / frameDuration;
-    this.duration = frameCount;
-
-    // Read offsets and calculate counts
-    const [jointHashesOffset, , , vecsOffset, quatsOffset, framesOffset] = bs.readI32(6) as number[];
-    
-    if (jointHashesOffset <= 0) {
-      throw new ANMError('File does not contain joint hashes data.', 'Read', path);
-    }
-    if (vecsOffset <= 0) {
-      throw new ANMError('File does not contain unique vectors data.', 'Read', path);
-    }
-    if (quatsOffset <= 0) {
-      throw new ANMError('File does not contain unique quaternions data.', 'Read', path);
-    }
-    if (framesOffset <= 0) {
-      throw new ANMError('File does not contain frames data.', 'Read', path);
-    }
-
-    const vecCount = Math.floor((quatsOffset - vecsOffset) / 12);
-    const quatCount = Math.floor((jointHashesOffset - quatsOffset) / 6);
-    const jointHashCount = trackCount; // Should match track count
-
-    // Read joint hashes
-    bs.seek(jointHashesOffset + 12);
-    const jointHashes = bs.readU32(trackCount) as number[];
-
-    // Read vectors
-    bs.seek(vecsOffset + 12);
-    const uniVecs = bs.readVec3(vecCount) as Vector[];
-
-    // Read quaternions
-    bs.seek(quatsOffset + 12);
-    const uniQuats: Quaternion[] = [];
-    for (let i = 0; i < quatCount; i++) {
-      const quatBytes = new Uint8Array(6);
-      for (let j = 0; j < 6; j++) {
-        quatBytes[j] = bs.readU8() as number;
-      }
-      uniQuats.push(ANMHelper.decompressQuat(quatBytes));
-    }
-
-    // Prepare tracks
-    this.tracks = [];
-    for (let i = 0; i < trackCount; i++) {
-      const track = new ANMTrack();
-      track.jointHash = jointHashes[i];
-      track.poses = new Map();
-      this.tracks.push(track);
-    }
-
-    // Read frames
-    bs.seek(framesOffset + 12);
-    for (let f = 0; f < frameCount; f++) {
-      for (const track of this.tracks) {
-        const [translateIndex, scaleIndex, rotateIndex] = bs.readU16(3) as number[];
-
-        // Parse pose
-        const pose = new ANMPose();
-        const translate = uniVecs[translateIndex]!;
-        pose.translate = new Vector(translate.x, translate.y, translate.z);
-        const scale = uniVecs[scaleIndex]!;
-        pose.scale = new Vector(scale.x, scale.y, scale.z);
-        const rotate = uniQuats[rotateIndex]!;
-        pose.rotate = new Quaternion(rotate.x, rotate.y, rotate.z, rotate.w);
-        
-        track.poses.set(f, pose);
-      }
-    }
-  }
-
-  /**
-   * Reads ANM version 4 format
-   * @param bs - Binary stream
-   */
-  private readVersion4(bs: BinStream): void {
-    // Read headers
-    [this.fileSize, this.formatToken, this.flags1, this.flags2] = bs.readU32(4) as number[];
-    const [trackCount, frameCount] = bs.readU32(2) as number[];
-    const frameDuration = bs.readF32() as number;
-    this.fps = 1 / frameDuration;
-    this.duration = frameCount;
-
-    // Read offsets and calculate counts
-    const [, , , vecsOffset, quatsOffset, framesOffset] = bs.readI32(6) as number[];
-    
-    if (vecsOffset <= 0) {
-      throw new ANMError('File does not contain unique vectors data.', 'Read', path);
-    }
-    if (quatsOffset <= 0) {
-      throw new ANMError('File does not contain unique quaternions data.', 'Read', path);
-    }
-    if (framesOffset <= 0) {
-      throw new ANMError('File does not contain frames data.', 'Read', path);
-    }
-
-    const vecCount = Math.floor((quatsOffset - vecsOffset) / 12);
-    const quatCount = Math.floor((framesOffset - quatsOffset) / 16);
-
-    // Read unique vectors
-    bs.seek(vecsOffset + 12);
-    const uniVecs = bs.readVec3(vecCount) as Vector[];
-
-    // Read unique quaternions
-    bs.seek(quatsOffset + 12);
-    const uniQuats = bs.readQuat(quatCount) as Quaternion[];
-
-    // Prepare tracks
-    this.tracks = [];
-    for (let i = 0; i < trackCount; i++) {
-      const track = new ANMTrack();
-      track.poses = new Map();
-      this.tracks.push(track);
-    }
-
-    // Read frames
-    bs.seek(framesOffset + 12);
-    for (let f = 0; f < frameCount; f++) {
-      for (let t = 0; t < trackCount; t++) {
-        const jointHash = bs.readU32() as number;
-        const [translateIndex, scaleIndex, rotateIndex] = bs.readU16(3) as number[];
-        bs.skip(2); // padding
-
-        let track = this.tracks[t]!;
-        if (track.jointHash === undefined) {
-          // If track t is new
-          track.jointHash = jointHash;
-        } else {
-          // If track t is not new
-          if (track.jointHash !== jointHash) {
-            // Track t is wrong for this joint hash, find another track
-            let matchTrack: ANMTrack | null = null;
-            for (const searchTrack of this.tracks) {
-              if (searchTrack.jointHash === jointHash) {
-                matchTrack = searchTrack;
-                break;
-              }
-            }
-            if (matchTrack === null) {
-              // No track found
-              continue;
-            }
-            track = matchTrack;
-          }
-        }
-
-        // Parse pose
-        const pose = new ANMPose();
-        const translate = uniVecs[translateIndex]!;
-        pose.translate = new Vector(translate.x, translate.y, translate.z);
-        const scale = uniVecs[scaleIndex]!;
-        pose.scale = new Vector(scale.x, scale.y, scale.z);
-        const rotate = uniQuats[rotateIndex]!;
-        pose.rotate = new Quaternion(rotate.x, rotate.y, rotate.z, rotate.w);
-        
-        track.poses.set(track.poses.size, pose);
-      }
-    }
-  }
-
-  /**
-   * Reads ANM version 3 format (legacy)
-   * @param bs - Binary stream
-   */
-  private readVersion3(bs: BinStream): void {
-    bs.skip(4); // Skip SKL ID
-    const [trackCount, frameCount] = bs.readU32(2) as number[];
-    this.fps = bs.readU32() as number;
-    this.duration = frameCount;
-
-    // Prepare tracks
-    this.tracks = [];
-    for (let i = 0; i < trackCount; i++) {
-      const track = new ANMTrack();
-      const jointName = bs.readString(32, 'ascii', true);
-      track.jointHash = elf(jointName);
-      bs.skip(4); // flags
-
-      // Read poses
-      track.poses = new Map();
-      for (let f = 0; f < frameCount; f++) {
-        const pose = new ANMPose();
-        pose.rotate = bs.readQuat() as Quaternion;
-        pose.translate = bs.readVec3() as Vector;
-        // Legacy doesn't support scaling
-        pose.scale = new Vector(1.0, 1.0, 1.0);
-        track.poses.set(f, pose);
-      }
-      
-      this.tracks.push(track);
-    }
-  }
-
-  /**
-   * Writes the ANM data to binary format
-   * @param path - File path (used for error messages)
-   * @param raw - If true, returns ArrayBuffer; if false, returns void
-   * @returns ArrayBuffer if raw is true, void otherwise
-   */
-  write(path: string, raw?: boolean): ArrayBuffer | void {
-    const bs = new BinStream(undefined, true);
-    
-    this.duration = Math.floor(this.duration!);
-    ANMHelper.evaluateAllFrames(this);
-    const [uniVecs, uniQuats, frames] = ANMHelper.buildUniVecsQuatsFrames(this);
-
-    // Start writing ANM
-    bs.writeString('r3d2anmd', 8, 'ascii'); // signature
-    bs.writeU32(
-      5, // version
-      0, // file_size (will be updated later)
-      0, // format token
-      0, // flags1
-      0  // flags2
-    );
-    bs.writeU32(
-      this.tracks.length, // track_count
-      this.duration       // frame_count
-    );
-    bs.writeF32(1 / this.fps!); // fps
-    bs.writeU32(
-      0, // joint_hashes_offset (will be updated later)
-      0,
-      0,
-      0, // vecs_offset (will be updated later)
-      0, // quats_offset (will be updated later)
-      0  // frames_offset (will be updated later)
-    );
-    bs.writeU32(0, 0, 0); // pad 12 bytes
-
-    // Write data in order: vecs -> quats -> joint_hashes -> frames
-    
-    // Write vectors
-    const vecsOffset = bs.tell();
-    bs.writeVec3(...uniVecs);
-
-    // Write quaternions
-    const quatsOffset = bs.tell();
-    for (const quat of uniQuats) {
-      const compressed = ANMHelper.compressQuat(quat);
-      bs.writeU8(...Array.from(compressed));
-    }
-
-    // Write joint hashes
-    const jointHashesOffset = bs.tell();
-    const jointHashes = this.tracks.map(track => track.jointHash!);
-    bs.writeU32(...jointHashes);
-
-    // Write frames
-    const framesOffset = bs.tell();
-    for (const [translateIndex, scaleIndex, rotateIndex] of frames) {
-      bs.writeU16(translateIndex, scaleIndex, rotateIndex);
-    }
-
-    // Update offsets in header
-    const endPosition = bs.tell();
-    
-    // Update file size
-    bs.seek(12);
-    bs.writeU32(endPosition);
-    
-    // Update offsets
-    bs.seek(40);
-    bs.writeU32(jointHashesOffset - 12);
-    bs.seek(52);
-    bs.writeU32(vecsOffset - 12, quatsOffset - 12, framesOffset - 12);
-
-    if (raw) {
-      return bs.getUsedBuffer();
-    }
-    
-    return undefined;
+    this.tracks = tracks;
   }
 
   /**
    * Converts the ANM to a JSON representation - matches Python __json__
    */
-  toJSON(): Record<string, any> {
+  __json__(): Record<string, any> {
     return {
       signature: this.signature,
       version: this.version,
@@ -876,47 +445,366 @@ export class ANM {
    * @param raw - Raw data or true for in-memory stream
    */
   stream(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
-    if (raw !== undefined) {
-      if (raw === true) {
+    if (raw != null) {
+      if (raw === true) {  // the bool True value
         return new BinStream(undefined, true);
       } else {
         return new BinStream(raw as ArrayBuffer);
       }
     }
-    // In a real implementation, you would handle file system operations
-    throw new Error('File system operations not implemented - use raw parameter');
+    throw new Error('File I/O not supported in browser environment');
   }
 
   /**
-   * Converts the ANM to a JSON representation - matches Python __json__
+   * Reads an ANM file and initializes all fields
+   * @param path - File path or ArrayBuffer
+   * @param raw - Raw binary data as ArrayBuffer
    */
-  toJSON(): Record<string, any> {
-    const result: Record<string, any> = {
-      signature: this.signature,
-      version: this.version,
-      magic: this.magic,
-      flags: this.flags,
-      frame_count: this.frame_count,
-      joint_count: this.joint_count,
-      joint_hashes: this.joint_hashes,
-      poses: this.poses?.map(pose => pose.toJSON()),
-      tracks: this.tracks?.map(track => track.toJSON())
-    };
-
-    if (this.flags2 !== undefined) result.flags2 = this.flags2;
-    if (this.duration !== undefined) result.duration = this.duration;
-    if (this.fps !== undefined) result.fps = this.fps;
+  read(path: string | ArrayBuffer, raw?: ArrayBuffer): void {
+    const bs = this.stream(typeof path === 'string' ? path : '', 'rb', raw || (path instanceof ArrayBuffer ? path : undefined));
     
-    if (this.errorMetrics !== undefined) {
-      const errorMetricsObj: Record<string, any> = {};
-      for (const [key, value] of Object.entries(this.errorMetrics)) {
-        errorMetricsObj[key] = value.toJSON();
+    this.signature = bs.read_s(8)[0];
+    this.version = bs.read_u32()[0];
+
+    if (this.signature === 'r3d2canm') {
+      // compressed
+      // read header
+      [this.file_size, this.format_token, this.flags1] = bs.read_u32(3);
+      const [track_count, frame_count] = bs.read_u32(2);
+      bs.pad(4);  // jump cache count
+      const [max_time, fps_value] = bs.read_f32(2);
+      this.fps = fps_value;
+      this.duration = (max_time + 1) * this.fps;
+      
+      // read error metrics
+      this.error_metrics = {
+        'rotate': new ANMErrorMetric(),
+        'translate': new ANMErrorMetric(),
+        'scale': new ANMErrorMetric()
+      };
+      [this.error_metrics['rotate'].margin, this.error_metrics['rotate'].discontinuity_threshold] = bs.read_f32(2);
+      [this.error_metrics['translate'].margin, this.error_metrics['translate'].discontinuity_threshold] = bs.read_f32(2);
+      [this.error_metrics['scale'].margin, this.error_metrics['scale'].discontinuity_threshold] = bs.read_f32(2);
+      
+      const [translate_min, translate_max, scale_min, scale_max] = bs.read_vec3(4);
+      
+      // read offsets
+      const [frames_offset, , joint_hashes_offset] = bs.read_i32(3);
+      if (frames_offset <= 0) {
+        throw new ANMError('File does not contain frames.', 'Read');
       }
-      result.errorMetrics = errorMetricsObj;
+      if (joint_hashes_offset <= 0) {
+        throw new ANMError('File does not contain joint hashes.', 'Read');
+      }
+      
+      // read joint hashes
+      bs.seek(joint_hashes_offset + 12);
+      const joint_hashes = bs.read_u32(track_count);
+      
+      // create tracks
+      this.tracks = [];
+      for (let i = 0; i < track_count; i++) {
+        const track = new ANMTrack();
+        track.joint_hash = joint_hashes[i];
+        track.poses = {};
+        this.tracks.push(track);
+      }
+      
+      // read frames
+      bs.seek(frames_offset + 12);
+      for (let i = 0; i < frame_count; i++) {
+        const [compressed_time, bits] = bs.read_u16(2);
+        const compressed_transform = bs.read(6);
+        
+        // parse track
+        const joint_hash = joint_hashes[bits & 16383];
+        let match_track: ANMTrack | null = null;
+        for (const track of this.tracks) {
+          if (track.joint_hash === joint_hash) {
+            match_track = track;
+            break;
+          }
+        }
+        if (match_track == null) {
+          // this frame has wrong joint hash?
+          continue;
+        }
+        
+        // parse pose
+        const time = (compressed_time / 65535.0 * max_time) * this.fps;
+        let pose: ANMPose;
+        if (time in match_track.poses!) {
+          pose = match_track.poses![time];
+        } else {
+          pose = new ANMPose();
+          match_track.poses![time] = pose;
+        }
+        
+        // decompress pose data
+        const transform_type = bits >> 14;
+        if (transform_type === 0) {
+          pose.rotate = ANMHepler.decompress_quat(new Uint8Array(compressed_transform));
+        } else if (transform_type === 1) {
+          pose.translate = ANMHepler.decompress_vec3(translate_min, translate_max, new Uint8Array(compressed_transform));
+        } else if (transform_type === 2) {
+          pose.scale = ANMHepler.decompress_vec3(scale_min, scale_max, new Uint8Array(compressed_transform));
+        } else {
+          throw new ANMError(`Unknown compressed transform type: ${transform_type}.`, 'Read');
+        }
+      }
+    } else if (this.signature === 'r3d2anmd') {
+      if (this.version === 5) {
+        // v5
+        // read headers
+        [this.file_size, this.format_token, this.flags1, this.flags2] = bs.read_u32(4);
+        const [track_count, frame_count] = bs.read_u32(2);
+        this.fps = 1 / bs.read_f32()[0];  // frame duration
+        this.duration = frame_count;
+        
+        // read offsets and calculate stuffs
+        const [joint_hashes_offset, , , vecs_offset, quats_offset, frames_offset] = bs.read_i32(6);
+        if (joint_hashes_offset <= 0) {
+          throw new ANMError('File does not contain joint hashes data.', 'Read');
+        }
+        if (vecs_offset <= 0) {
+          throw new ANMError('File does not contain unique vectors data.', 'Read');
+        }
+        if (quats_offset <= 0) {
+          throw new ANMError('File does not contain unique quaternions data.', 'Read');
+        }
+        if (frames_offset <= 0) {
+          throw new ANMError('File does not contain frames data.', 'Read');
+        }
+        
+        const joint_hash_count = Math.floor((frames_offset - joint_hashes_offset) / 4);
+        const vec_count = Math.floor((quats_offset - vecs_offset) / 12);
+        const quat_count = Math.floor((joint_hashes_offset - quats_offset) / 6);
+        
+        // read joint hashes
+        bs.seek(joint_hashes_offset + 12);
+        const joint_hashes = bs.read_u32(joint_hash_count);
+        
+        // read vecs
+        bs.seek(vecs_offset + 12);
+        const uni_vecs = bs.read_vec3(vec_count);
+        
+        // read quats
+        bs.seek(quats_offset + 12);
+        const uni_quats: Quaternion[] = [];
+        for (let i = 0; i < quat_count; i++) {
+          uni_quats.push(ANMHepler.decompress_quat(new Uint8Array(bs.read(6))));
+        }
+        
+        // prepare tracks
+        this.tracks = [];
+        for (let track_id = 0; track_id < track_count; track_id++) {
+          const track = new ANMTrack();
+          track.joint_hash = joint_hashes[track_id];
+          track.poses = {};
+          this.tracks.push(track);
+        }
+        
+        // read frames
+        bs.seek(frames_offset + 12);
+        for (let f = 0; f < frame_count; f++) {
+          for (const track of this.tracks) {
+            const [translate_index, scale_index, rotate_index] = bs.read_u16(3);
+            
+            // parse pose
+            const pose = new ANMPose();
+            const translate = uni_vecs[translate_index];
+            pose.translate = new Vector(translate.x, translate.y, translate.z);
+            const scale = uni_vecs[scale_index];
+            pose.scale = new Vector(scale.x, scale.y, scale.z);
+            const rotate = uni_quats[rotate_index];
+            pose.rotate = new Quaternion(rotate.x, rotate.y, rotate.z, rotate.w);
+            track.poses![f] = pose;
+          }
+        }
+      } else if (this.version === 4) {
+        // v4
+        // read headers
+        [this.file_size, this.format_token, this.flags1, this.flags2] = bs.read_u32(4);
+        const [track_count, frame_count] = bs.read_u32(2);
+        this.fps = 1 / bs.read_f32()[0];  // frame duration
+        this.duration = frame_count;
+        
+        // read offsets & calculate stuffs
+        const [, , , vecs_offset, quats_offset, frames_offset] = bs.read_i32(6);
+        if (vecs_offset <= 0) {
+          throw new ANMError('File does not contain unique vectors data.');
+        }
+        if (quats_offset <= 0) {
+          throw new ANMError('File does not contain unique quaternions data.');
+        }
+        if (frames_offset <= 0) {
+          throw new ANMError('File does not contain frames data.');
+        }
+        
+        const vec_count = Math.floor((quats_offset - vecs_offset) / 12);
+        const quat_count = Math.floor((frames_offset - quats_offset) / 16);
+        
+        // read uni vecs
+        bs.seek(vecs_offset + 12);
+        const uni_vecs = bs.read_vec3(vec_count);
+        
+        // read uni quats
+        bs.seek(quats_offset + 12);
+        const uni_quats = bs.read_quat(quat_count);
+        
+        // prepare tracks
+        this.tracks = [];
+        for (let i = 0; i < track_count; i++) {
+          const track = new ANMTrack();
+          track.poses = {};
+          this.tracks.push(track);
+        }
+        
+        // read frames
+        bs.seek(frames_offset + 12);
+        for (let f = 0; f < frame_count; f++) {
+          for (let t = 0; t < track_count; t++) {
+            const joint_hash = bs.read_u32()[0];
+            const [translate_index, scale_index, rotate_index] = bs.read_u16(3);
+            bs.pad(2);
+            
+            let track = this.tracks[t];
+            if (track.joint_hash == null) {
+              // if track t is new
+              track.joint_hash = joint_hash;
+            } else {
+              // if track t is not new
+              if (track.joint_hash !== joint_hash) {
+                // track t is wrong for this joint hash, find another track
+                let match_track: ANMTrack | null = null;
+                for (const search_track of this.tracks) {
+                  if (search_track.joint_hash === joint_hash) {
+                    match_track = search_track;
+                    break;
+                  }
+                }
+                if (match_track == null) {
+                  // no track found???
+                  continue;
+                }
+                track = match_track;
+              }
+            }
+            
+            // parse pose
+            const pose = new ANMPose();
+            const translate = uni_vecs[translate_index];
+            pose.translate = new Vector(translate.x, translate.y, translate.z);
+            const scale = uni_vecs[scale_index];
+            pose.scale = new Vector(scale.x, scale.y, scale.z);
+            const rotate = uni_quats[rotate_index];
+            pose.rotate = new Quaternion(rotate.x, rotate.y, rotate.z, rotate.w);
+            track.poses![Object.keys(track.poses!).length] = pose;
+          }
+        }
+      } else if (this.version === 3) {
+        // legacy
+        // read headers
+        bs.pad(4);  // skl id
+        const [track_count, frame_count] = bs.read_u32(2);
+        this.fps = bs.read_u32()[0];
+        this.duration = frame_count;
+        
+        // prepare tracks
+        this.tracks = [];
+        for (let i = 0; i < track_count; i++) {
+          const track = new ANMTrack();
+          track.joint_hash = elf(bs.read_s_padded(32)[0]);
+          bs.pad(4);  // flags
+          
+          // read pose
+          track.poses = {};
+          for (let f = 0; f < frame_count; f++) {
+            const pose = new ANMPose();
+            pose.rotate = bs.read_quat()[0];
+            pose.translate = bs.read_vec3()[0];
+            // legacy not support scaling
+            pose.scale = new Vector(1.0, 1.0, 1.0);
+            track.poses[f] = pose;
+          }
+          this.tracks.push(track);
+        }
+      } else {
+        throw new UnsupportedFileVersionError('ANM', 'buffer', this.version);
+      }
+    } else {
+      throw new WrongSignatureFileError('ANM', 'buffer', this.signature);
+    }
+  }
+
+  /**
+   * Writes the ANM data to binary format
+   * @param path - File path (used for error messages)
+   * @param raw - If true, returns ArrayBuffer; if false, returns void
+   * @returns ArrayBuffer if raw is true, void otherwise
+   */
+  write(path: string, raw?: ArrayBuffer): ArrayBuffer | void {
+    const bs = this.stream(path, 'wb', raw);
+    
+    this.duration = Math.floor(this.duration!);
+    ANMHepler.evaluate_all_frames(this);
+    const [uni_vecs, uni_quats, frames] = ANMHepler.build_uni_vecs_quats_frames(this);
+    
+    // start write anm
+    bs.write_s('r3d2anmd'); // signature
+    bs.write_u32(
+      5, // version
+      0, // file_size
+      0, // format token
+      0, // flags1
+      0  // flags2
+    );
+    bs.write_u32(
+      this.tracks!.length, // track_count
+      this.duration        // frame_count
+    );
+    bs.write_f32(1 / this.fps!); // fps
+    bs.write_u32(
+      0, // joint_hashes_offset
+      0,
+      0,
+      0, // vecs_offset
+      0, // quats_offset
+      0  // frames_offset
+    );
+    bs.write_u32(0, 0, 0); // pad 12 bytes
+    
+    // write data 
+    // must in order: vecs -> quats -> joint_hashses -> frames
+    // vec
+    const vecs_offset = bs.tell();
+    bs.write_vec3(...uni_vecs);
+    
+    // quat
+    const quat_offsets = bs.tell();
+    for (const quat of uni_quats) {
+      const compressed = ANMHepler.compress_quat(quat);
+      bs.write(compressed);
     }
     
-    result.tracks = this.tracks.map(track => track.toJSON());
+    // joint_hash
+    const joint_hashes_offset = bs.tell();
+    bs.write_u32(...this.tracks!.map(track => track.joint_hash!));
     
-    return result;
+    // frame
+    const frames_offset = bs.tell();
+    for (const [translate_index, scale_index, rotate_index] of frames) {
+      bs.write_u16(translate_index, scale_index, rotate_index);
+    }
+    
+    // write offsets
+    bs.seek(12);
+    bs.write_u32(bs.end()); // file_size
+    bs.seek(40);
+    bs.write_u32(joint_hashes_offset - 12);
+    bs.seek(52);
+    bs.write_u32(vecs_offset - 12, quat_offsets - 12, frames_offset - 12);
+    
+    return raw ? bs.raw() : undefined;
   }
 }

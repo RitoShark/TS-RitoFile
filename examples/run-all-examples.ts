@@ -9,6 +9,7 @@ import { runAllExamples as runBasicUsage } from './basic-usage';
 import { runAllCompatibilityExamples as runPythonCompatibility } from './python-compatibility';
 import { runAllHashCachingExamples as runHashCaching } from './hash-caching';
 import { runAllStreamingExamples as runStreaming } from './streaming-operations';
+import { runAllCompressionExamples as runCompression } from './compression-handling';
 import { runAllErrorHandlingExamples as runErrorHandling } from './error-handling';
 
 /**
@@ -40,6 +41,11 @@ async function runAllExamples() {
       name: 'Streaming Operations',
       description: 'Memory-efficient processing of large files',
       runner: runStreaming
+    },
+    {
+      name: 'Compression Handling',
+      description: 'Working with compressed WAD files and different compression types',
+      runner: runCompression
     },
     {
       name: 'Error Handling',
@@ -121,6 +127,7 @@ function showUsage() {
   console.log('  npx ts-node examples/python-compatibility.ts');
   console.log('  npx ts-node examples/hash-caching.ts');
   console.log('  npx ts-node examples/streaming-operations.ts');
+  console.log('  npx ts-node examples/compression-handling.ts');
   console.log('  npx ts-node examples/error-handling.ts');
   console.log('');
   console.log('Note: Some examples require actual League of Legends game files');

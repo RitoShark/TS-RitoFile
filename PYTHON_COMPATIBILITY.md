@@ -120,19 +120,24 @@ print(f"Signature: {wad.signature}")  # 'RW'
 print(f"Version: {wad.version}")      # e.g., 3.3
 print(f"Chunks: {len(wad.chunks)}")
 
-# Process chunks
+# Process chunks with compression support
 stream = wad.stream('archive.wad', 'r')
 for chunk in wad.chunks:
     print(f"Hash: {chunk.hash}")
     print(f"Extension: {chunk.extension}")
     print(f"Compression: {chunk.compression_type}")
     
-    # Read chunk data on demand
-    chunk.read_data(stream)
-    print(f"Data size: {len(chunk.data)} bytes")
-    
-    # Free memory after processing
-    chunk.free_data()
+    # Check compression support before reading
+    if chunk.is_compression_supported(chunk.compression_type):
+        # Read chunk data on demand (automatically decompresses)
+        chunk.read_data(stream)
+        print(f"Data size: {len(chunk.data)} bytes")
+        
+        # Free memory after processing
+        chunk.free_data()
+    else:
+        requirements = chunk.get_compression_requirements(chunk.compression_type)
+        print(f"Unsupported compression: {requirements}")
 
 stream.close()
 ```
@@ -149,19 +154,25 @@ console.log(`Signature: ${wad.signature}`);  // 'RW'
 console.log(`Version: ${wad.version}`);      // e.g., 3.3
 console.log(`Chunks: ${wad.chunks.length}`);
 
-// Process chunks (identical)
+// Process chunks with compression support (identical)
 const stream = wad.stream('archive.wad', 'r');
 wad.chunks.forEach(chunk => {
     console.log(`Hash: ${chunk.hash}`);
     console.log(`Extension: ${chunk.extension}`);
     console.log(`Compression: ${chunk.compression_type}`);
     
-    // Read chunk data on demand (identical)
-    chunk.read_data(stream);
-    console.log(`Data size: ${chunk.data?.length} bytes`);
-    
-    // Free memory after processing (identical)
-    chunk.free_data();
+    // Check compression support before reading (identical)
+    if (chunk.is_compression_supported(chunk.compression_type!)) {
+        // Read chunk data on demand (automatically decompresses, identical)
+        chunk.read_data(stream);
+        console.log(`Data size: ${chunk.data?.length} bytes`);
+        
+        // Free memory after processing (identical)
+        chunk.free_data();
+    } else {
+        const requirements = chunk.get_compression_requirements(chunk.compression_type!);
+        console.log(`Unsupported compression: ${requirements}`);
+    }
 });
 
 stream.close();
@@ -655,6 +666,125 @@ function processChampion(basePath: string): void {
 }
 
 processChampion("./champion_data");
+```
+
+## Compression Handling
+
+### WAD Compression Support
+
+**Python:**
+```python
+from pyritofile import read_wad, WADCompressionType, CompressionError
+
+# Read WAD with compression support
+wad = read_wad('compressed_archive.wad')
+
+# Check compression support for each chunk
+for chunk in wad.chunks:
+    compression_name = WADCompressionType(chunk.compression_type).name
+    is_supported = chunk.is_compression_supported(chunk.compression_type)
+    
+    print(f"Chunk: {chunk.hash}")
+    print(f"Compression: {compression_name} ({chunk.compression_type})")
+    print(f"Supported: {is_supported}")
+    
+    if is_supported:
+        try:
+            stream = wad.stream('compressed_archive.wad', 'r')
+            chunk.read_data(stream)  # Automatically decompresses
+            print(f"Decompressed: {len(chunk.data)} bytes")
+            chunk.free_data()        # Free memory
+            stream.close()
+        except CompressionError as e:
+            print(f"Compression error: {e}")
+    else:
+        requirements = chunk.get_compression_requirements(chunk.compression_type)
+        print(f"Install required: {requirements}")
+```
+
+**TypeScript:**
+```typescript
+import { read_wad, WADCompressionType, CompressionError } from 'ts-ritofile';
+
+// Read WAD with compression support (identical)
+const wad = read_wad('compressed_archive.wad');
+
+// Check compression support for each chunk (identical)
+wad.chunks.forEach(chunk => {
+    const compressionName = WADCompressionType[chunk.compression_type!];
+    const isSupported = chunk.is_compression_supported(chunk.compression_type!);
+    
+    console.log(`Chunk: ${chunk.hash}`);
+    console.log(`Compression: ${compressionName} (${chunk.compression_type})`);
+    console.log(`Supported: ${isSupported}`);
+    
+    if (isSupported) {
+        try {
+            const stream = wad.stream('compressed_archive.wad', 'r');
+            chunk.read_data(stream);  // Automatically decompresses (identical)
+            console.log(`Decompressed: ${chunk.data?.length} bytes`);
+            chunk.free_data();        // Free memory (identical)
+            stream.close();
+        } catch (error) {
+            if (error instanceof CompressionError) {
+                console.log(`Compression error: ${error}`);
+            }
+        }
+    } else {
+        const requirements = chunk.get_compression_requirements(chunk.compression_type!);
+        console.log(`Install required: ${requirements}`);
+    }
+});
+```
+
+### Memory-Efficient Batch Processing
+
+**Python:**
+```python
+# Process large archives efficiently
+stream = wad.stream('large_archive.wad', 'r')
+
+processed_count = 0
+for chunk in wad.chunks:
+    if chunk.is_compression_supported(chunk.compression_type):
+        # Load data
+        chunk.read_data(stream)
+        
+        # Process immediately
+        process_chunk_data(chunk.data)
+        
+        # Free memory immediately
+        chunk.free_data()
+        
+        processed_count += 1
+
+stream.close()
+print(f"Processed {processed_count} chunks")
+```
+
+**TypeScript:**
+```typescript
+// Process large archives efficiently (identical)
+const stream = wad.stream('large_archive.wad', 'r');
+
+let processedCount = 0;
+wad.chunks.forEach(chunk => {
+    if (chunk.is_compression_supported(chunk.compression_type!)) {
+        // Load data (identical)
+        chunk.read_data(stream);
+        
+        // Process immediately (identical)
+        processChunkData(chunk.data);
+        
+        // Free memory immediately (identical)
+        chunk.free_data();
+        
+        processedCount++;
+    }
+});
+
+stream.close();
+console.log(`Processed ${processedCount} chunks`);
 ```
 
 This demonstrates that the TypeScript and Python versions are functionally identical, with the same API, behavior, and output.

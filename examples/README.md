@@ -15,6 +15,7 @@ npx ts-node examples/basic-usage.ts
 npx ts-node examples/python-compatibility.ts
 npx ts-node examples/hash-caching.ts
 npx ts-node examples/streaming-operations.ts
+npx ts-node examples/compression-handling.ts
 npx ts-node examples/error-handling.ts
 ```
 
@@ -62,6 +63,16 @@ Shows:
 - Memory management with `free_data()`
 - Compression support detection
 - Error handling in streaming operations
+
+### [compression-handling.ts](./compression-handling.ts)
+**Working with compressed WAD files and different compression types**
+
+Demonstrates:
+- Compression type detection and support checking
+- Safe chunk data reading with compression support
+- Installation requirements for compression libraries
+- Batch processing with error recovery
+- Memory-efficient processing of large compressed archives
 
 ### [error-handling.ts](./error-handling.ts)
 **Robust error handling and recovery patterns**

@@ -15,4 +15,4 @@ export * from './rst';
 export { BIN, BINEntry, BINPatch, BINField, BINType, BINHelper } from './bin';
 
 // Export WAD format classes and types, but not name_to_hex to avoid conflict  
-export { WAD, WADChunk, WADCompressionType, guess_extension } from './wad';
+export { WAD, WADChunk, WADCompressionType } from './wad';
