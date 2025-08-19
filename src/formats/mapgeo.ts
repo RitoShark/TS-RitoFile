@@ -37,37 +37,38 @@ export enum MAPGEOBucketGridFlag {
  * Bucket for MAPGEO bucket grid
  */
 export class MAPGEOBucket {
-  maxStickoutX?: number;
-  maxStickoutZ?: number;
-  startIndex?: number;
-  baseVertex?: number;
-  insideFaceCount?: number;
-  stickingOutFaceCount?: number;
+  // Python __slots__ equivalent properties
+  max_stickout_x?: number;
+  max_stickout_z?: number;
+  start_index?: number;
+  base_vertex?: number;
+  inside_face_count?: number;
+  sticking_out_face_count?: number;
 
   constructor(
-    maxStickoutX?: number,
-    maxStickoutZ?: number,
-    startIndex?: number,
-    baseVertex?: number,
-    insideFaceCount?: number,
-    stickingOutFaceCount?: number
+    max_stickout_x?: number,
+    max_stickout_z?: number,
+    start_index?: number,
+    base_vertex?: number,
+    inside_face_count?: number,
+    sticking_out_face_count?: number
   ) {
-    this.maxStickoutX = maxStickoutX;
-    this.maxStickoutZ = maxStickoutZ;
-    this.startIndex = startIndex;
-    this.baseVertex = baseVertex;
-    this.insideFaceCount = insideFaceCount;
-    this.stickingOutFaceCount = stickingOutFaceCount;
+    this.max_stickout_x = max_stickout_x;
+    this.max_stickout_z = max_stickout_z;
+    this.start_index = start_index;
+    this.base_vertex = base_vertex;
+    this.inside_face_count = inside_face_count;
+    this.sticking_out_face_count = sticking_out_face_count;
   }
 
   toJSON(): Record<string, any> {
     return {
-      maxStickoutX: this.maxStickoutX,
-      maxStickoutZ: this.maxStickoutZ,
-      startIndex: this.startIndex,
-      baseVertex: this.baseVertex,
-      insideFaceCount: this.insideFaceCount,
-      stickingOutFaceCount: this.stickingOutFaceCount
+      max_stickout_x: this.max_stickout_x,
+      max_stickout_z: this.max_stickout_z,
+      start_index: this.start_index,
+      base_vertex: this.base_vertex,
+      inside_face_count: this.inside_face_count,
+      sticking_out_face_count: this.sticking_out_face_count
     };
   }
 }
@@ -520,30 +521,64 @@ export class MAPGEOHelper {
  * MAPGEO file format handler
  */
 export class MAPGEO {
+  // Python __slots__ equivalent properties
   signature?: string;
   version?: number;
-  textureOverrides?: MAPGEOTextureOverride[];
-  vertexDescriptions?: MAPGEOVertexDescription[];
+  texture_overrides?: MAPGEOTextureOverride[];
+  vertex_descriptions?: MAPGEOVertexDescription[];
   models?: MAPGEOModel[];
-  bucketGrids?: MAPGEOBucketGrid[];
-  planarReflectors?: MAPGEOPlanarReflector[];
+  bucket_grids?: MAPGEOBucketGrid[];
+  planar_reflectors?: MAPGEOPlanarReflector[];
 
   constructor(
     signature?: string,
     version?: number,
-    textureOverrides?: MAPGEOTextureOverride[],
-    vertexDescriptions?: MAPGEOVertexDescription[],
+    texture_overrides?: MAPGEOTextureOverride[],
+    vertex_descriptions?: MAPGEOVertexDescription[],
     models?: MAPGEOModel[],
-    bucketGrids?: MAPGEOBucketGrid[],
-    planarReflectors?: MAPGEOPlanarReflector[]
+    bucket_grids?: MAPGEOBucketGrid[],
+    planar_reflectors?: MAPGEOPlanarReflector[]
   ) {
     this.signature = signature;
     this.version = version;
-    this.textureOverrides = textureOverrides;
-    this.vertexDescriptions = vertexDescriptions;
+    this.texture_overrides = texture_overrides;
+    this.vertex_descriptions = vertex_descriptions;
     this.models = models;
-    this.bucketGrids = bucketGrids;
-    this.planarReflectors = planarReflectors;
+    this.bucket_grids = bucket_grids;
+    this.planar_reflectors = planar_reflectors;
+  }
+
+  /**
+   * Converts the MAPGEO to a JSON representation - matches Python __json__
+   */
+  toJSON(): Record<string, any> {
+    return {
+      signature: this.signature,
+      version: this.version,
+      texture_overrides: this.texture_overrides,
+      vertex_descriptions: this.vertex_descriptions,
+      models: this.models,
+      bucket_grids: this.bucket_grids,
+      planar_reflectors: this.planar_reflectors
+    };
+  }
+
+  /**
+   * Stream method for consistent file I/O - matches Python stream method
+   * @param path - File path
+   * @param mode - File mode ('rb', 'wb')
+   * @param raw - Raw data or true for in-memory stream
+   */
+  stream(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
+    if (raw !== undefined) {
+      if (raw === true) {
+        return new BinStream(undefined, true);
+      } else {
+        return new BinStream(raw as ArrayBuffer);
+      }
+    }
+    // In a real implementation, you would handle file system operations
+    throw new Error('File system operations not implemented - use raw parameter');
   }
 
   /**
@@ -560,13 +595,13 @@ export class MAPGEO {
       // Convert signature to number for error
       const actualBytes = new TextEncoder().encode(this.signature);
       const actualNum = (actualBytes[3] << 24) | (actualBytes[2] << 16) | (actualBytes[1] << 8) | actualBytes[0];
-      throw new WrongFileSignatureError(0x4D47454F, actualNum); // 'OEGM' as number
+      throw new WrongFileSignatureError('MAPGEO', path, this.signature);
     }
 
     // Read version
     this.version = bs.readU32() as number;
     if (![5, 6, 7, 9, 11, 12, 13, 14, 15, 17].includes(this.version)) {
-      throw new UnsupportedFileVersionError(this.version.toString());
+      throw new UnsupportedFileVersionError('MAPGEO', path, this.version);
     }
 
     // Point light

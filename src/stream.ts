@@ -886,7 +886,7 @@ export class BinStream {
    * @param encoding - Text encoding
    * @returns Encoded bytes
    */
-  private encodeString(value: string, encoding: string): Uint8Array {
+  public encodeString(value: string, encoding: string): Uint8Array {
     encoding = encoding.toLowerCase();
     
     switch (encoding) {
@@ -952,7 +952,7 @@ export class BinStream {
    * @param encoding - Text encoding
    * @returns Decoded string
    */
-  private decodeString(bytes: Uint8Array, encoding: string): string {
+  public decodeString(bytes: Uint8Array, encoding: string): string {
     encoding = encoding.toLowerCase();
     
     switch (encoding) {
@@ -1060,7 +1060,7 @@ export class BinStream {
    * Pads the stream position to the specified alignment
    * @param alignment - Byte alignment (e.g., 4 for 4-byte alignment)
    */
-  pad(alignment: number): void {
+  padAlign(alignment: number): void {
     if (alignment <= 0) {
       throw new Error('Alignment must be positive');
     }
@@ -1081,11 +1081,23 @@ export class BinStream {
   }
 
   /**
-   * Returns the current position (alias for tell())
-   * @returns Current byte position
+   * Advances the position by the specified number of bytes (Python-style)
+   * @param length - Number of bytes to skip
+   */
+  pad(length: number): void {
+    this.skip(length);
+  }
+
+  /**
+   * Gets the end position of the stream (Python-style)
+   * @returns End position in bytes
    */
   end(): number {
-    return this.tell();
+    const currentPos = this.tell();
+    this.seek(0, 2); // Seek to end
+    const endPos = this.tell();
+    this.seek(currentPos); // Return to original position
+    return endPos;
   }
 
   /**
@@ -1096,4 +1108,481 @@ export class BinStream {
   readMtx4(count: number = 1): Matrix4 | Matrix4[] {
     return this.readMat4(count);
   }
+
+  // Python-style method aliases for compatibility
+
+  /**
+   * Python-style alias for readU8
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_u8(count: number = 1): number[] {
+    const result = this.readU8(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readI8
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_i8(count: number = 1): number[] {
+    const result = this.readI8(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readU16
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_u16(count: number = 1): number[] {
+    const result = this.readU16(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readI16
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_i16(count: number = 1): number[] {
+    const result = this.readI16(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readU32
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_u32(count: number = 1): number[] {
+    const result = this.readU32(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readI32
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_i32(count: number = 1): number[] {
+    const result = this.readI32(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readU64
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_u64(count: number = 1): number[] {
+    const result = this.readU64(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readI64
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_i64(count: number = 1): number[] {
+    const result = this.readI64(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readF32
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_f32(count: number = 1): number[] {
+    const result = this.readF32(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readF64
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_f64(count: number = 1): number[] {
+    const result = this.readF64(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readBool
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array when count=1, array when count>1
+   */
+  read_b(count: number = 1): boolean[] {
+    const result = this.readBool(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readVec2
+   * @param count - Number of vectors to read (default: 1)
+   * @returns Array of vectors
+   */
+  read_vec2(count: number = 1): Vector[] {
+    const result = this.readVec2(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readVec3
+   * @param count - Number of vectors to read (default: 1)
+   * @returns Array of vectors
+   */
+  read_vec3(count: number = 1): Vector[] {
+    const result = this.readVec3(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readVec4
+   * @param count - Number of vectors to read (default: 1)
+   * @returns Array of vectors
+   */
+  read_vec4(count: number = 1): Vector[] {
+    const result = this.readVec4(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readQuat
+   * @param count - Number of quaternions to read (default: 1)
+   * @returns Array of quaternions
+   */
+  read_quat(count: number = 1): Quaternion[] {
+    const result = this.readQuat(count);
+    return Array.isArray(result) ? result : [result];
+  }
+
+  /**
+   * Python-style alias for readMat4 - returns tuple format
+   * @returns Tuple-like array with single Matrix4
+   */
+  read_mtx4(): [Matrix4] {
+    return [this.readMat4() as Matrix4];
+  }
+
+  /**
+   * Python-style alias for readString - returns tuple format
+   * @param length - Number of bytes to read
+   * @param encoding - Text encoding (default: 'ascii')
+   * @returns Tuple-like array with single string
+   */
+  read_s(length: number, encoding: string = 'ascii'): [string] {
+    return [this.readString(length, encoding)];
+  }
+
+  /**
+   * Python-style alias for readCString - returns tuple format
+   * @returns Tuple-like array with single string
+   */
+  read_c_until0(): [string] {
+    return [this.readCString('ascii')];
+  }
+
+  // Python-style write method aliases
+
+  /**
+   * Python-style alias for writeU8
+   * @param values - Values to write
+   */
+  write_u8(...values: number[]): void {
+    this.writeU8(...values);
+  }
+
+  /**
+   * Python-style alias for writeI8
+   * @param values - Values to write
+   */
+  write_i8(...values: number[]): void {
+    this.writeI8(...values);
+  }
+
+  /**
+   * Python-style alias for writeU16
+   * @param values - Values to write
+   */
+  write_u16(...values: number[]): void {
+    this.writeU16(...values);
+  }
+
+  /**
+   * Python-style alias for writeI16
+   * @param values - Values to write
+   */
+  write_i16(...values: number[]): void {
+    this.writeI16(...values);
+  }
+
+  /**
+   * Python-style alias for writeU32
+   * @param values - Values to write
+   */
+  write_u32(...values: number[]): void {
+    this.writeU32(...values);
+  }
+
+  /**
+   * Python-style alias for writeI32
+   * @param values - Values to write
+   */
+  write_i32(...values: number[]): void {
+    this.writeI32(...values);
+  }
+
+  /**
+   * Python-style alias for writeU64
+   * @param values - Values to write
+   */
+  write_u64(...values: number[]): void {
+    this.writeU64(...values);
+  }
+
+  /**
+   * Python-style alias for writeI64
+   * @param values - Values to write
+   */
+  write_i64(...values: number[]): void {
+    this.writeI64(...values);
+  }
+
+  /**
+   * Python-style alias for writeF32
+   * @param values - Values to write
+   */
+  write_f32(...values: number[]): void {
+    this.writeF32(...values);
+  }
+
+  /**
+   * Python-style alias for writeF64
+   * @param values - Values to write
+   */
+  write_f64(...values: number[]): void {
+    this.writeF64(...values);
+  }
+
+  /**
+   * Python-style alias for writeBool
+   * @param values - Values to write
+   */
+  write_b(...values: boolean[]): void {
+    this.writeBool(...values);
+  }
+
+  /**
+   * Python-style alias for writeVec2
+   * @param values - Vectors to write
+   */
+  write_vec2(...values: Vector[]): void {
+    this.writeVec2(...values);
+  }
+
+  /**
+   * Python-style alias for writeVec3
+   * @param values - Vectors to write
+   */
+  write_vec3(...values: Vector[]): void {
+    this.writeVec3(...values);
+  }
+
+  /**
+   * Python-style alias for writeVec4
+   * @param values - Vectors to write
+   */
+  write_vec4(...values: Vector[]): void {
+    this.writeVec4(...values);
+  }
+
+  /**
+   * Python-style alias for writeQuat
+   * @param values - Quaternions to write
+   */
+  write_quat(...values: Quaternion[]): void {
+    this.writeQuat(...values);
+  }
+
+  /**
+   * Python-style alias for writeMat4
+   * @param matrix - Matrix to write
+   */
+  write_mtx4(matrix: Matrix4): void {
+    this.writeMat4(matrix);
+  }
+
+  /**
+   * Python-style string write method
+   * @param value - String to write
+   * @param encoding - Text encoding (default: 'ascii')
+   */
+  write_s(value: string, encoding: string = 'ascii'): void {
+    const bytes = this.encodeString(value, encoding);
+    this.writeU8(...Array.from(bytes));
+  }
+
+  // Missing Python methods
+
+  /**
+   * Reads a padded string, removing null bytes
+   * @param length - Number of bytes to read
+   * @param encoding - Text encoding (default: 'ascii')
+   * @returns Tuple-like array with single string
+   */
+  read_s_padded(length: number, encoding: string = 'ascii'): [string] {
+    if (this.position + length > this.buffer.byteLength) {
+      throw new Error('Cannot read beyond end of stream');
+    }
+    
+    const bytes: number[] = [];
+    for (let i = 0; i < length; i++) {
+      const byte = this.readU8() as number;
+      if (byte !== 0) {
+        bytes.push(byte);
+      }
+    }
+    
+    const result = this.decodeString(new Uint8Array(bytes), encoding);
+    return [result];
+  }
+
+  /**
+   * Reads a 16-bit length-prefixed string
+   * @param encoding - Text encoding (default: 'ascii')
+   * @returns Tuple-like array with single string
+   */
+  read_s_sized16(encoding: string = 'ascii'): [string] {
+    const length = this.readU16() as number;
+    if (length === 0) {
+      return [''];
+    }
+    return this.read_s(length, encoding);
+  }
+
+  /**
+   * Reads a 32-bit length-prefixed string
+   * @param encoding - Text encoding (default: 'ascii')
+   * @returns Tuple-like array with single string
+   */
+  read_s_sized32(encoding: string = 'ascii'): [string] {
+    const length = this.readU32() as number;
+    if (length === 0) {
+      return [''];
+    }
+    return this.read_s(length, encoding);
+  }
+
+  /**
+   * Reads characters separated by null bytes
+   * @param length - Number of characters to read
+   * @returns Tuple-like array with single string
+   */
+  read_c_sep_0(length: number): [string] {
+    let result = '';
+    for (let i = 0; i < length; i++) {
+      const char = this.readU8() as number;
+      result += String.fromCharCode(char);
+      this.skip(1); // Skip null separator
+    }
+    return [result];
+  }
+
+  /**
+   * Reads unsigned long (32-bit) for RST format
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array
+   */
+  read_ul(count: number = 1): number[] {
+    return this.read_u32(count);
+  }
+
+  /**
+   * Reads unsigned long long (64-bit) for RST format
+   * @param count - Number of values to read (default: 1)
+   * @returns Tuple-like array
+   */
+  read_ull(count: number = 1): number[] {
+    return this.read_u64(count);
+  }
+
+
+
+  // Additional Python-style write methods
+
+  /**
+   * Writes unsigned long (32-bit) for RST format
+   * @param values - Values to write
+   */
+  write_ul(...values: number[]): void {
+    this.write_u32(...values);
+  }
+
+  /**
+   * Writes unsigned long long (64-bit) for RST format
+   * @param values - Values to write
+   */
+  write_ull(...values: number[]): void {
+    this.write_u64(...values);
+  }
+
+  /**
+   * Writes a padded string
+   * @param value - String to write
+   * @param length - Total length in bytes
+   * @param encoding - Text encoding (default: 'ascii')
+   */
+  write_s_padded(value: string, length: number, encoding: string = 'ascii'): void {
+    if (value.length > length) {
+      value = value.substring(0, length);
+    }
+    
+    const bytes = this.encodeString(value, encoding);
+    this.writeU8(...Array.from(bytes));
+    
+    // Write null padding
+    const paddingSize = length - bytes.length;
+    for (let i = 0; i < paddingSize; i++) {
+      this.writeU8(0);
+    }
+  }
+
+  /**
+   * Writes a 16-bit length-prefixed string
+   * @param value - String to write
+   * @param encoding - Text encoding (default: 'ascii')
+   */
+  write_s_sized16(value: string, encoding: string = 'ascii'): void {
+    const bytes = this.encodeString(value, encoding);
+    this.writeU16(bytes.length);
+    this.writeU8(...Array.from(bytes));
+  }
+
+  /**
+   * Writes a 32-bit length-prefixed string
+   * @param value - String to write
+   * @param encoding - Text encoding (default: 'ascii')
+   */
+  write_s_sized32(value: string, encoding: string = 'ascii'): void {
+    const bytes = this.encodeString(value, encoding);
+    this.writeU32(bytes.length);
+    this.writeU8(...Array.from(bytes));
+  }
+
+  /**
+   * Writes characters separated by null bytes
+   * @param value - String to write
+   */
+  write_c_sep_0(value: string): void {
+    for (const char of value) {
+      this.writeU8(char.charCodeAt(0));
+      this.writeU8(0); // Null separator
+    }
+  }
+
 }

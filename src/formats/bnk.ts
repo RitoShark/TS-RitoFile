@@ -6,48 +6,48 @@ import { BinStream } from '../stream';
  */
 export class BNKHelper {
   /**
-   * Skip initialization parameters
+   * Skip initialization parameters - matches Python skip_init_params
    */
-  static skipInitParams(bs: BinStream): void {
-    bs.skip(bs.readU8() as number * 5);
-    bs.skip(bs.readU8() as number * 9);
+  static skip_init_params(bs: BinStream): void {
+    bs.pad(bs.read_u8()[0] * 5);
+    bs.pad(bs.read_u8()[0] * 9);
   }
 
   /**
-   * Skip position parameters
+   * Skip position parameters - matches Python skip_pos_params
    */
-  static skipPosParams(bs: BinStream, bkhdVersion: number): void {
-    const posBits = bs.readU8() as number;
-    const hasPos = posBits & 1;
-    let has3d = false;
-    let hasAutomation = false;
+  static skip_pos_params(bs: BinStream, bkhd_version: number): void {
+    const [pos_bits] = bs.read_u8();
+    const has_pos = pos_bits & 1;
+    let has_3d = false;
+    let has_automation = false;
 
-    if (hasPos) {
-      if (bkhdVersion <= 89) {
-        const [has2d, has3dFlag] = bs.readBool(2) as boolean[];
-        has3d = has3dFlag;
-        if (has2d) bs.skip(1);
+    if (has_pos) {
+      if (bkhd_version <= 89) {
+        const [has_2d, has_3d_flag] = bs.read_b(2);
+        has_3d = has_3d_flag;
+        if (has_2d) bs.pad(1);
       } else {
-        has3d = !!(posBits & 2);
+        has_3d = !!(pos_bits & 2);
       }
     }
 
-    if (hasPos && has3d) {
-      if (bkhdVersion <= 89) {
-        hasAutomation = ((bs.readU8() as number) & 3) !== 1;
-        bs.skip(8);
+    if (has_pos && has_3d) {
+      if (bkhd_version <= 89) {
+        has_automation = (bs.read_u8()[0] & 3) !== 1;
+        bs.pad(8);
       } else {
-        hasAutomation = !!((posBits >> 5) & 3);
-        bs.skip(1);
+        has_automation = !!((pos_bits >> 5) & 3);
+        bs.pad(1);
       }
     }
 
-    if (hasAutomation) {
-      bs.skip(bkhdVersion <= 89 ? 9 : 5);
-      bs.skip(16 * (bs.readU32() as number));
-      bs.skip((bkhdVersion <= 89 ? 16 : 20) * (bs.readU32() as number));
-    } else if (bkhdVersion <= 59) {
-      bs.skip(1);
+    if (has_automation) {
+      bs.pad(bkhd_version <= 89 ? 9 : 5);
+      bs.pad(16 * bs.read_u32()[0]);
+      bs.pad((bkhd_version <= 89 ? 16 : 20) * bs.read_u32()[0]);
+    } else if (bkhd_version <= 59) {
+      bs.pad(1);
     }
   }
 

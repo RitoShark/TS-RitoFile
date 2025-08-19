@@ -48,12 +48,9 @@ export class WPK {
     const bs = new BinStream(raw);
 
     // Read signature
-    this.signature = bs.readString(4);
+    this.signature = bs.read_s(4)[0];
     if (this.signature !== 'r3d2') {
-      // Convert signature to number for error
-      const actualBytes = new TextEncoder().encode(this.signature);
-      const actualNum = (actualBytes[3] << 24) | (actualBytes[2] << 16) | (actualBytes[1] << 8) | actualBytes[0];
-      throw new WrongFileSignatureError(0x32643372, actualNum); // 'r3d2' as number
+      throw new WrongFileSignatureError('WPK', path, this.signature);
     }
 
     // Read version

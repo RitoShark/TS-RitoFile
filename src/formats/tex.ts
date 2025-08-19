@@ -16,30 +16,62 @@ export enum TEXFormat {
 }
 
 /**
+ * Helper function to serialize TEXFormat enum to JSON (returns name)
+ */
+export function texFormatToJSON(format: TEXFormat): string {
+  return TEXFormat[format];
+}
+
+/**
  * Represents a texture file from League of Legends
  * 
  * Fields:
- * - signature: A string that contains the hex value of the TEX signature
+ * - signature: A number that contains the TEX signature
  * - width: Width of the texture in pixels
  * - height: Height of the texture in pixels
  * - format: The texture format (TEXFormat enum)
  * - unknown1: Unknown byte value (typically 1)
  * - unknown2: Unknown byte value (typically 0)
  * - mipmaps: Boolean indicating if the texture has mipmaps
- * - data: Array of Uint8Array containing texture data (one per mipmap level)
+ * - data: Array of ArrayBuffer containing texture data (one per mipmap level)
  */
 export class TEX {
-  signature?: string;
+  signature?: number;
   width?: number;
   height?: number;
   format?: TEXFormat;
   unknown1?: number;
   unknown2?: number;
   mipmaps?: boolean;
-  data: Uint8Array[] = [];
+  data: ArrayBuffer[] = [];
 
-  constructor() {
-    // Properties are initialized when reading from file
+  constructor(signature?: number, width?: number, height?: number, format?: TEXFormat, unknown1?: number, unknown2?: number, mipmaps: boolean = false, data?: ArrayBuffer[]) {
+    this.signature = signature;
+    this.width = width;
+    this.height = height;
+    this.format = format;
+    this.unknown1 = unknown1;
+    this.unknown2 = unknown2;
+    this.mipmaps = mipmaps;
+    this.data = data || [];
+  }
+
+  /**
+   * Creates a BinStream for file I/O operations
+   * @param path - File path
+   * @param mode - File mode ('rb' for read, 'wb' for write)
+   * @param raw - Raw binary data (if true, creates empty stream; if ArrayBuffer/etc, uses that data)
+   */
+  stream(path: string, mode: string, raw?: boolean | ArrayBuffer | Uint8Array | Buffer): BinStream {
+    if (raw !== undefined && raw !== null) {
+      if (raw === true) {
+        return new BinStream(undefined, true);
+      } else {
+        return new BinStream(raw as ArrayBuffer | Uint8Array | Buffer);
+      }
+    }
+    // In browser/Node environment, we expect raw data to be provided
+    throw new Error('File system access not available - raw data must be provided');
   }
 
   /**
@@ -48,77 +80,55 @@ export class TEX {
    * @param raw - Raw binary data as ArrayBuffer, Uint8Array, or Buffer
    */
   read(path: string, raw?: ArrayBuffer | Uint8Array | Buffer): void {
-    if (!raw) {
-      throw new Error('Raw data is required for reading TEX files');
-    }
-
-    const bs = new BinStream(raw);
+    const bs = this.stream(path, 'rb', raw);
     
-    // Read signature
-    const signature = bs.readU32() as number;
-    if (signature !== 0x00584554) {
-      throw new WrongFileSignatureError(0x00584554, signature);
-    }
-    this.signature = `0x${signature.toString(16).toUpperCase().padStart(8, '0')}`;
-
-    // Read dimensions
-    [this.width, this.height] = bs.readU16(2) as number[];
-    
-    // Read format info
-    [this.unknown1, this.format, this.unknown2] = bs.readU8(3) as number[];
-    
-    // Validate format
-    if (!Object.values(TEXFormat).includes(this.format)) {
-      throw new Error(`Invalid TEX format: ${this.format}`);
+    // Read headers
+    [this.signature] = bs.read_u32();
+    if (this.signature !== 0x00584554) {
+      throw new WrongFileSignatureError('TEX', path, this.signature);
     }
     
-    // Read mipmaps flag
-    this.mipmaps = bs.readBool() as boolean;
+    [this.width, this.height] = bs.read_u16(2);
+    [this.unknown1, this.format, this.unknown2] = bs.read_u8(3);
+    this.format = this.format as TEXFormat;
+    [this.mipmaps] = bs.read_b();
     
-    // Read texture data
-    this.data = [];
-    
+    // Read data
     if (this.mipmaps && [TEXFormat.DXT1, TEXFormat.DXT1_, TEXFormat.DXT5, TEXFormat.RGBA8].includes(this.format)) {
-      // Handle mipmapped textures for supported formats
-      let blockSize: number;
-      let bytesPerBlock: number;
+      // If mipmaps and supported format
+      let block_size: number;
+      let bytes_per_block: number;
       
       if (this.format === TEXFormat.DXT1 || this.format === TEXFormat.DXT1_) {
-        blockSize = 4;
-        bytesPerBlock = 8;
+        block_size = 4;
+        bytes_per_block = 8;
       } else if (this.format === TEXFormat.DXT5) {
-        blockSize = 4;
-        bytesPerBlock = 16;
+        block_size = 4;
+        bytes_per_block = 16;
       } else { // RGBA8
-        blockSize = 1;
-        bytesPerBlock = 4;
+        block_size = 1;
+        bytes_per_block = 4;
       }
       
-      // Calculate mipmap count - same logic as Python
+      // Calculate mipmap count - exact Python logic
       const maxDimension = Math.max(this.width, this.height);
       const binaryString = maxDimension.toString(2).padStart(32, '0');
-      const mipmapCount = 32 - binaryString.split('1')[0].length;
+      const mipmap_count = 32 - binaryString.split('1')[0].length;
       
-      // Read mipmap levels from largest to smallest
-      for (let i = mipmapCount - 1; i >= 0; i--) {
-        const currentWidth = Math.max(Math.floor(this.width / (1 << i)), 1);
-        const currentHeight = Math.max(Math.floor(this.height / (1 << i)), 1);
-        const blockWidth = Math.floor((currentWidth + blockSize - 1) / blockSize);
-        const blockHeight = Math.floor((currentHeight + blockSize - 1) / blockSize);
-        const currentSize = bytesPerBlock * blockWidth * blockHeight;
+      this.data = [];
+      // Read mipmap levels from largest to smallest (reversed range)
+      for (let i = mipmap_count - 1; i >= 0; i--) {
+        const current_width = Math.max(Math.floor(this.width / (1 << i)), 1);
+        const current_height = Math.max(Math.floor(this.height / (1 << i)), 1);
+        const block_width = Math.floor((current_width + block_size - 1) / block_size);
+        const block_height = Math.floor((current_height + block_size - 1) / block_size);
+        const current_size = bytes_per_block * block_width * block_height;
         
-        const mipData = bs.read(currentSize) as Uint8Array;
-        this.data.push(mipData);
+        this.data.push(bs.read(current_size));
       }
     } else {
       // Read all remaining data as single texture
-      const remainingBytes = bs.remaining();
-      if (remainingBytes > 0) {
-        const remainingData = bs.read(remainingBytes) as Uint8Array;
-        this.data.push(remainingData);
-      } else {
-        this.data.push(new Uint8Array(0));
-      }
+      this.data = [bs.read(-1)];
     }
   }
 
@@ -129,34 +139,22 @@ export class TEX {
    * @returns ArrayBuffer if raw is true, void otherwise
    */
   write(path: string, raw?: boolean): ArrayBuffer | void {
-    const bs = new BinStream(undefined, true);
+    const bs = this.stream(path, 'wb', true);
     
-    // Write signature
-    bs.writeU32(0x00584554);
-    
-    // Write dimensions
-    bs.writeU16(this.width || 0, this.height || 0);
-    
-    // Write format info
-    bs.writeU8(
-      this.unknown1 !== undefined ? this.unknown1 : 1,
-      this.format !== undefined ? this.format : TEXFormat.RGBA8,
-      this.unknown2 !== undefined ? this.unknown2 : 0
-    );
-    
-    // Write mipmaps flag
-    bs.writeBool(this.mipmaps || false);
+    // Write headers
+    bs.write_u32(0x00584554);
+    bs.write_u16(this.width || 0, this.height || 0);
+    bs.write_u8(1, (this.format as TEXFormat)?.valueOf() || TEXFormat.RGBA8, 0); // unknown1, format, unknown2
+    bs.write_b(this.mipmaps || false);
     
     // Write texture data
-    if (this.mipmaps && [TEXFormat.DXT1, TEXFormat.DXT1_, TEXFormat.DXT5, TEXFormat.RGBA8].includes(this.format || TEXFormat.RGBA8)) {
-      // Write mipmap data blocks
-      for (const dataBlock of this.data) {
-        bs.writeBytes(dataBlock);
+    if (this.mipmaps && this.format && [TEXFormat.DXT1, TEXFormat.DXT1_, TEXFormat.DXT5, TEXFormat.RGBA8].includes(this.format)) {
+      for (const block_data of this.data) {
+        bs.write(block_data);
       }
     } else {
-      // Write single texture data block
       if (this.data.length > 0) {
-        bs.writeBytes(this.data[0]);
+        bs.write(this.data[0]);
       }
     }
     
@@ -168,23 +166,22 @@ export class TEX {
   }
 
   /**
-   * Converts the TEX to a JSON representation
+   * Converts the TEX to a JSON representation matching Python __json__
    */
   toJSON(): Record<string, any> {
+    const slots = ['signature', 'width', 'height', 'format', 'unknown1', 'unknown2', 'mipmaps', 'data'];
     const result: Record<string, any> = {};
     
-    if (this.signature !== undefined) result.signature = this.signature;
-    if (this.width !== undefined) result.width = this.width;
-    if (this.height !== undefined) result.height = this.height;
-    if (this.format !== undefined) result.format = TEXFormat[this.format];
-    if (this.unknown1 !== undefined) result.unknown1 = this.unknown1;
-    if (this.unknown2 !== undefined) result.unknown2 = this.unknown2;
-    if (this.mipmaps !== undefined) result.mipmaps = this.mipmaps;
-    
-    // Convert binary data to hex strings for JSON serialization
-    result.data = this.data.map(dataBlock => 
-      Array.from(dataBlock).map(byte => byte.toString(16).padStart(2, '0')).join('')
-    );
+    for (const key of slots) {
+      const value = (this as any)[key];
+      if (value !== undefined) {
+        if (key === 'format' && typeof value === 'number') {
+          result[key] = texFormatToJSON(value);
+        } else {
+          result[key] = value;
+        }
+      }
+    }
     
     return result;
   }

@@ -1,6 +1,16 @@
 # TS-RitoFile
 
-A TypeScript library for reading and manipulating League of Legends game files. This is a complete TypeScript port of the original Python pyritofile library, maintaining 1:1 API compatibility while providing full type safety and modern JavaScript features.
+A TypeScript library for reading and manipulating League of Legends game files. This is a complete TypeScript port of the original Python pyritofile library, maintaining **1:1 API compatibility** while providing full type safety and modern JavaScript features.
+
+## 🔄 Python Compatibility
+
+This library maintains **exact compatibility** with Python pyritofile:
+- ✅ **Identical method names** using Python snake_case (`read_u8`, `write_s`, `read_vec3`)
+- ✅ **Identical property names** using Python snake_case (`vertex_type`, `bin_hash`, `bounding_box`)
+- ✅ **Identical function signatures** and return types
+- ✅ **Identical JSON serialization** output
+- ✅ **Identical hash functions** and mathematical operations
+- ✅ **Backward compatibility** with old TypeScript camelCase names (deprecated)
 
 ## How It Works
 
@@ -36,36 +46,53 @@ npm install ts-ritofile
 
 ## Quick Start
 
-### Node.js (CommonJS)
+### Python-Style API (Recommended)
 
-```javascript
-const { SKN } = require('ts-ritofile');
+```typescript
+import { read_skn, read_skl, read_bin, read_wad, write_json } from 'ts-ritofile';
 
-const skn = new SKN();
-skn.read('path/to/file.skn');
-console.log(JSON.stringify(skn.toJSON(), null, 2));
+// Read files using Python-compatible functions
+const skn = read_skn('champion.skn');
+const skl = read_skl('champion.skl');
+const bin = read_bin('data.bin');
+const wad = read_wad('archive.wad');
+
+// Access properties using Python names
+console.log(`Vertices: ${skn.vertices.length}`);
+console.log(`Vertex type: ${skn.vertex_type}`);
+console.log(`Bounding box: ${skn.bounding_box}`);
+
+// Export to JSON (identical to Python output)
+write_json('champion.json', skn);
 ```
 
-### ES Modules / TypeScript
+### Class-Based API
 
 ```typescript
 import { SKN, SKL, BIN, WAD } from 'ts-ritofile';
 
-// Read a skin mesh file
+// Read files using class instances
 const skn = new SKN();
 skn.read('champion.skn');
 
-// Read a skeleton file
 const skl = new SKL();
 skl.read('champion.skl');
 
-// Read a binary data file
-const bin = new BIN();
-bin.read('data.bin');
+// Access Python-style properties
+console.log(`Skeleton joints: ${skl.joints.length}`);
+skl.joints.forEach(joint => {
+    console.log(`Joint: ${joint.name} (parent: ${joint.parent})`);
+});
+```
 
-// Read a WAD archive
-const wad = new WAD();
-wad.read('archive.wad');
+### Node.js (CommonJS)
+
+```javascript
+const { read_skn, write_json } = require('ts-ritofile');
+
+const skn = read_skn('path/to/file.skn');
+console.log(`Loaded ${skn.vertices.length} vertices`);
+write_json('output.json', skn);
 ```
 
 ### Browser Usage
@@ -338,16 +365,39 @@ npm install pako @types/pako
 npm install @bokuweb/zstd-wasm
 ```
 
-## Examples
+## Documentation
+
+### 📚 Complete Documentation
+- **[API Documentation](./API.md)** - Complete API reference with Python compatibility
+- **[Migration Guide](./MIGRATION.md)** - Step-by-step migration from old API
+- **[Python Compatibility](./PYTHON_COMPATIBILITY.md)** - Side-by-side Python/TypeScript examples
+- **[Troubleshooting Guide](./TROUBLESHOOTING.md)** - Common issues and solutions
+
+### 🔧 Supported File Formats
+| Format | Description | Python Compatible |
+|--------|-------------|-------------------|
+| SKN | Skin mesh files (3D models) | ✅ |
+| SKL | Skeleton files (bone hierarchies) | ✅ |
+| BIN | Binary data files | ✅ |
+| WAD | Archive files | ✅ |
+| TEX | Texture files | ✅ |
+| ANM | Animation files | ✅ |
+| SO | Static object files (SCO/SCB) | ✅ |
+| MAPGEO | Map geometry files | ✅ |
+| BNK | Audio bank files | ✅ |
+| WPK | Audio package files | ✅ |
+| RST | Additional format files | ✅ |
+
+### 💡 Examples
 
 Comprehensive examples are available in the `examples/` directory:
 
-- **[Basic Usage](./examples/basic-usage.ts)** - File reading with enhanced properties
+- **[Basic Usage](./examples/basic-usage.ts)** - File reading with Python-style API
 - **[Streaming Operations](./examples/streaming-operations.ts)** - Memory-efficient processing
 - **[Hash Caching](./examples/hash-caching.ts)** - Performance optimization
 - **[Compression Handling](./examples/compression-handling.ts)** - Working with compressed files
 - **[Error Handling](./examples/error-handling.ts)** - Comprehensive error management
-- **[Migration Guide](./examples/migration-examples.ts)** - Upgrading from older versions
+- **[Python Compatibility](./examples/python-compatibility.ts)** - Identical Python/TypeScript usage
 
 Run all examples:
 ```bash
@@ -364,25 +414,78 @@ The library is optimized for performance:
 - On-demand data loading for WAD chunks
 - Zero runtime dependencies (compression libraries optional)
 
-## Migration from Python
+## Python Compatibility Examples
 
-The TypeScript API is designed to be nearly identical to the Python version:
+The TypeScript API is **identical** to the Python version:
 
+### File Reading
 ```python
 # Python
-from pyritofile import SKN
-skn = SKN()
-skn.read('file.skn')
-data = skn.__json__()
+from pyritofile import read_skn, read_bin
+skn = read_skn('champion.skn')
+bin_data = read_bin('data.bin')
+print(f"Vertex type: {skn.vertex_type}")
 ```
 
 ```typescript
-// TypeScript
-import { SKN } from 'ts-ritofile';
-const skn = new SKN();
-skn.read('file.skn');
-const data = skn.toJSON();
+// TypeScript (identical)
+import { read_skn, read_bin } from 'ts-ritofile';
+const skn = read_skn('champion.skn');
+const binData = read_bin('data.bin');
+console.log(`Vertex type: ${skn.vertex_type}`);
 ```
+
+### Binary Stream Operations
+```python
+# Python
+from pyritofile.stream import BinStream
+bs = BinStream(data)
+values = bs.read_u8(4)        # [1, 2, 3, 4]
+position = bs.read_vec3()[0]  # Vector(x, y, z)
+```
+
+```typescript
+// TypeScript (identical)
+import { BinStream } from 'ts-ritofile';
+const bs = new BinStream(data);
+const values = bs.read_u8(4);        // [1, 2, 3, 4]
+const position = bs.read_vec3()[0];  // Vector(x, y, z)
+```
+
+### JSON Serialization
+```python
+# Python
+from pyritofile import write_json, to_json
+write_json('output.json', skn)
+json_string = to_json(skn)
+```
+
+```typescript
+// TypeScript (identical)
+import { write_json, to_json } from 'ts-ritofile';
+write_json('output.json', skn);
+const jsonString = to_json(skn);
+```
+
+## Migration from Old TypeScript API
+
+If you're upgrading from the old camelCase API:
+
+```typescript
+// ❌ Old (deprecated but still works)
+import { readSkn, writeJson } from 'ts-ritofile';
+const skn = readSkn('file.skn');
+console.log(skn.vertexType);
+writeJson('out.json', skn);
+
+// ✅ New (Python-compatible)
+import { read_skn, write_json } from 'ts-ritofile';
+const skn = read_skn('file.skn');
+console.log(skn.vertex_type);
+write_json('out.json', skn);
+```
+
+See [MIGRATION.md](./MIGRATION.md) for a complete migration guide.
 
 ## Contributing
 

@@ -57,12 +57,11 @@ export class RST {
     this.version = bs.readU8() as number;
 
     if (magic !== 'RST') {
-      throw new WrongFileSignatureError(0x545352, // 'RST' as number
-        (magic.charCodeAt(2) << 16) | (magic.charCodeAt(1) << 8) | magic.charCodeAt(0));
+      throw new WrongFileSignatureError('RST', path, magic);
     }
 
     if (this.version !== 5) {
-      throw new UnsupportedFileVersionError(this.version.toString());
+      throw new UnsupportedFileVersionError('RST', path, this.version);
     }
 
     const hashMask = (1 << this.hashBits) - 1;

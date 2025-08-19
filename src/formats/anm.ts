@@ -1,35 +1,30 @@
 // ANM file format handler
 import { Vector, Quaternion } from '../structs';
 import { BinStream } from '../stream';
-import { WrongFileSignatureError, UnsupportedFileVersionError } from '../errors';
+import { WrongFileSignatureError, UnsupportedFileVersionError, ANMError } from '../errors';
 import { elf } from '../hash';
 
 /**
  * Represents error metrics for animation compression
  */
 export class ANMErrorMetric {
+  // Python __slots__ equivalent properties
   margin?: number;
-  discontinuityThreshold?: number;
+  discontinuity_threshold?: number;
 
-  constructor(margin?: number, discontinuityThreshold?: number) {
+  constructor(margin?: number, discontinuity_threshold?: number) {
     this.margin = margin;
-    this.discontinuityThreshold = discontinuityThreshold;
+    this.discontinuity_threshold = discontinuity_threshold;
   }
 
   /**
-   * Converts the error metric to a JSON representation
+   * Converts the error metric to a JSON representation - matches Python __json__
    */
   toJSON(): Record<string, any> {
-    const result: Record<string, any> = {};
-    
-    if (this.margin !== undefined) {
-      result.margin = this.margin;
-    }
-    if (this.discontinuityThreshold !== undefined) {
-      result.discontinuityThreshold = this.discontinuityThreshold;
-    }
-    
-    return result;
+    return {
+      margin: this.margin,
+      discontinuity_threshold: this.discontinuity_threshold
+    };
   }
 }
 
@@ -37,6 +32,7 @@ export class ANMErrorMetric {
  * Represents a pose (transformation) at a specific time in an animation
  */
 export class ANMPose {
+  // Python __slots__ equivalent properties
   translate?: Vector;
   rotate?: Quaternion;
   scale?: Vector;
@@ -48,22 +44,14 @@ export class ANMPose {
   }
 
   /**
-   * Converts the pose to a JSON representation
+   * Converts the pose to a JSON representation - matches Python __json__
    */
   toJSON(): Record<string, any> {
-    const result: Record<string, any> = {};
-    
-    if (this.translate !== undefined) {
-      result.translate = this.translate.toJSON();
-    }
-    if (this.rotate !== undefined) {
-      result.rotate = this.rotate.toJSON();
-    }
-    if (this.scale !== undefined) {
-      result.scale = this.scale.toJSON();
-    }
-    
-    return result;
+    return {
+      translate: this.translate,
+      rotate: this.rotate,
+      scale: this.scale
+    };
   }
 }
 
@@ -71,45 +59,36 @@ export class ANMPose {
  * Represents an animation track for a specific joint
  */
 export class ANMTrack {
-  jointHash?: number;
-  poses: Map<number, ANMPose> = new Map();
+  // Python __slots__ equivalent properties
+  joint_hash?: number;
+  poses: Record<number, ANMPose> = {};
 
-  constructor(jointHash?: number, poses?: Map<number, ANMPose>) {
-    this.jointHash = jointHash;
-    this.poses = poses || new Map();
+  constructor(joint_hash?: number, poses?: Record<number, ANMPose>) {
+    this.joint_hash = joint_hash;
+    this.poses = poses || {};
   }
 
   /**
-   * Converts the track to a JSON representation
+   * Converts the track to a JSON representation - matches Python __json__
    */
   toJSON(): Record<string, any> {
-    const result: Record<string, any> = {};
-    
-    if (this.jointHash !== undefined) {
-      result.jointHash = this.jointHash;
-    }
-    
-    // Convert Map to object for JSON serialization
-    const posesObj: Record<string, any> = {};
-    for (const [time, pose] of this.poses) {
-      posesObj[time.toString()] = pose.toJSON();
-    }
-    result.poses = posesObj;
-    
-    return result;
+    return {
+      joint_hash: this.joint_hash,
+      poses: this.poses
+    };
   }
 }
 
 /**
- * Helper class for ANM compression and decompression operations
+ * Helper class for ANM compression and decompression operations - matches Python ANMHepler typo
  */
-export class ANMHelper {
+export class ANMHepler {
   /**
    * Decompresses a quaternion from 6 bytes of compressed data
    * @param bytes - 6 bytes of compressed quaternion data
    * @returns Decompressed quaternion
    */
-  static decompressQuat(bytes: Uint8Array): Quaternion {
+  static decompress_quat(bytes: Uint8Array): Quaternion {
     if (bytes.length !== 6) {
       throw new Error('Quaternion compression requires exactly 6 bytes');
     }
@@ -146,7 +125,7 @@ export class ANMHelper {
    * @param quat - Quaternion to compress
    * @returns 6 bytes of compressed data
    */
-  static compressQuat(quat: Quaternion): Uint8Array {
+  static compress_quat(quat: Quaternion): Uint8Array {
     const sqrt2 = 1.41421356237;
     let maxIndex = 3;
     const absX = Math.abs(quat.x);
@@ -205,7 +184,7 @@ export class ANMHelper {
    * @param bytes - 6 bytes of compressed data
    * @returns Decompressed vector
    */
-  static decompressVec3(min: Vector, max: Vector, bytes: Uint8Array): Vector {
+  static decompress_vec3(min: Vector, max: Vector, bytes: Uint8Array): Vector {
     if (bytes.length !== 6) {
       throw new Error('Vector3 compression requires exactly 6 bytes');
     }
@@ -221,7 +200,7 @@ export class ANMHelper {
    * Evaluates all frames for compressed animations by interpolating between keyframes
    * @param anm - ANM instance to process
    */
-  static evaluateAllFrames(anm: ANM): void {
+  static evaluate_all_frames(anm: ANM): void {
     for (const track of anm.tracks) {
       // Sort poses by time
       const sortedTimes = Array.from(track.poses.keys()).sort((a, b) => a - b);
@@ -272,7 +251,7 @@ export class ANMHelper {
         if (frame !== leftTranslate && frame !== rightTranslate) {
           if (leftTranslate === null || rightTranslate === null) {
             if (leftTranslate === null && rightTranslate === null) {
-              throw new Error(`Failed: Write ANM: Evaluate translate: left: ${leftTranslate}, right: ${rightTranslate}`);
+              throw new ANMError(`Evaluate translate: left: ${leftTranslate}, right: ${rightTranslate}`, 'Write');
             } else if (leftTranslate === null) {
               pose.translate = track.poses.get(rightTranslate!)!.translate;
             } else if (rightTranslate === null) {
@@ -290,7 +269,7 @@ export class ANMHelper {
         if (frame !== leftScale && frame !== rightScale) {
           if (leftScale === null || rightScale === null) {
             if (leftScale === null && rightScale === null) {
-              throw new Error(`Failed: Write ANM: Evaluate scale: left: ${leftScale}, right: ${rightScale}`);
+              throw new ANMError(`Evaluate scale: left: ${leftScale}, right: ${rightScale}`, 'Write');
             } else if (leftScale === null) {
               pose.scale = track.poses.get(rightScale!)!.scale;
             } else if (rightScale === null) {
@@ -308,7 +287,7 @@ export class ANMHelper {
         if (frame !== leftRotate && frame !== rightRotate) {
           if (leftRotate === null || rightRotate === null) {
             if (leftRotate === null && rightRotate === null) {
-              throw new Error(`Failed: Write ANM: Evaluate rotate: left: ${leftRotate}, right: ${rightRotate}`);
+              throw new ANMError(`Evaluate rotate: left: ${leftRotate}, right: ${rightRotate}`, 'Write');
             } else if (leftRotate === null) {
               pose.rotate = track.poses.get(rightRotate!)!.rotate;
             } else if (rightRotate === null) {
@@ -330,7 +309,7 @@ export class ANMHelper {
    * @param anm - ANM instance to process
    * @returns Tuple of [unique vectors, unique quaternions, frame data]
    */
-  static buildUniVecsQuatsFrames(anm: ANM): [Vector[], Quaternion[], Array<[number, number, number]>] {
+  static build_uni_vecs_quats_frames(anm: ANM): [Vector[], Quaternion[], Array<[number, number, number]>] {
     const uniVecs: Vector[] = [];
     let uniVecCount = 0;
     const uniQuats: Quaternion[] = [];
@@ -416,38 +395,39 @@ export class ANMHelper {
  Represents an Animation (ANM) file from League of Legends
  */
 export class ANM {
+  // Python __slots__ equivalent properties
   signature?: string;
   version?: number;
-  fileSize?: number;
-  formatToken?: number;
+  file_size?: number;
+  format_token?: number;
   flags1?: number;
   flags2?: number;
   duration?: number;
   fps?: number;
-  errorMetrics?: Record<string, ANMErrorMetric>;
+  error_metrics?: Record<string, ANMErrorMetric>;
   tracks: ANMTrack[] = [];
 
   constructor(
     signature?: string,
     version?: number,
-    fileSize?: number,
-    formatToken?: number,
+    file_size?: number,
+    format_token?: number,
     flags1?: number,
     flags2?: number,
     duration?: number,
     fps?: number,
-    errorMetrics?: Record<string, ANMErrorMetric>,
+    error_metrics?: Record<string, ANMErrorMetric>,
     tracks?: ANMTrack[]
   ) {
     this.signature = signature;
     this.version = version;
-    this.fileSize = fileSize;
-    this.formatToken = formatToken;
+    this.file_size = file_size;
+    this.format_token = format_token;
     this.flags1 = flags1;
     this.flags2 = flags2;
     this.duration = duration;
     this.fps = fps;
-    this.errorMetrics = errorMetrics;
+    this.error_metrics = error_metrics;
     this.tracks = tracks || [];
   }
 
@@ -482,10 +462,10 @@ export class ANM {
       } else if (this.version === 3) {
         this.readVersion3(bs);
       } else {
-        throw new UnsupportedFileVersionError(this.version.toString());
+        throw new UnsupportedFileVersionError('ANM', path, this.version);
       }
     } else {
-      throw new WrongFileSignatureError(0, 0); // Will show the actual signature in error
+      throw new WrongFileSignatureError('ANM', path, this.signature || 'unknown');
     }
   }
 
@@ -495,25 +475,25 @@ export class ANM {
    */
   private readCompressed(bs: BinStream): void {
     // Read header
-    [this.fileSize, this.formatToken, this.flags1] = bs.readU32(3) as number[];
-    const [trackCount, frameCount] = bs.readU32(2) as number[];
+    [this.file_size, this.format_token, this.flags1] = bs.read_u32(3);
+    const [track_count, frame_count] = bs.read_u32(2);
     
-    bs.skip(4); // Jump cache count
+    bs.pad(4); // Jump cache count
     
-    const [maxTime, fpsValue] = bs.readF32(2) as number[];
-    this.fps = fpsValue;
-    this.duration = (maxTime + 1) * this.fps;
+    const [max_time, fps_value] = bs.read_f32(2);
+    this.fps = fps_value;
+    this.duration = (max_time + 1) * this.fps;
 
     // Read error metrics
-    this.errorMetrics = {
+    this.error_metrics = {
       rotate: new ANMErrorMetric(),
       translate: new ANMErrorMetric(),
       scale: new ANMErrorMetric()
     };
     
-    [this.errorMetrics.rotate.margin, this.errorMetrics.rotate.discontinuityThreshold] = bs.readF32(2) as number[];
-    [this.errorMetrics.translate.margin, this.errorMetrics.translate.discontinuityThreshold] = bs.readF32(2) as number[];
-    [this.errorMetrics.scale.margin, this.errorMetrics.scale.discontinuityThreshold] = bs.readF32(2) as number[];
+    [this.error_metrics.rotate.margin, this.error_metrics.rotate.discontinuity_threshold] = bs.read_f32(2);
+    [this.error_metrics.translate.margin, this.error_metrics.translate.discontinuity_threshold] = bs.read_f32(2);
+    [this.error_metrics.scale.margin, this.error_metrics.scale.discontinuity_threshold] = bs.read_f32(2);
 
     const [translateMin, translateMax, scaleMin, scaleMax] = bs.readVec3(4) as Vector[];
 
@@ -521,10 +501,10 @@ export class ANM {
     const [framesOffset, , jointHashesOffset] = bs.readI32(3) as number[];
     
     if (framesOffset <= 0) {
-      throw new Error('File does not contain frames');
+      throw new ANMError('File does not contain frames.', 'Read', path);
     }
     if (jointHashesOffset <= 0) {
-      throw new Error('File does not contain joint hashes');
+      throw new ANMError('File does not contain joint hashes.', 'Read', path);
     }
 
     // Read joint hashes
@@ -577,13 +557,13 @@ export class ANM {
       // Decompress pose data
       const transformType = bits >> 14;
       if (transformType === 0) {
-        pose.rotate = ANMHelper.decompressQuat(compressedTransform);
+        pose.rotate = ANMHepler.decompress_quat(compressedTransform);
       } else if (transformType === 1) {
-        pose.translate = ANMHelper.decompressVec3(translateMin!, translateMax!, compressedTransform);
+        pose.translate = ANMHepler.decompress_vec3(translateMin!, translateMax!, compressedTransform);
       } else if (transformType === 2) {
-        pose.scale = ANMHelper.decompressVec3(scaleMin!, scaleMax!, compressedTransform);
+        pose.scale = ANMHepler.decompress_vec3(scaleMin!, scaleMax!, compressedTransform);
       } else {
-        throw new Error(`Unknown compressed transform type: ${transformType}`);
+        throw new ANMError(`Unknown compressed transform type: ${transformType}.`, 'Read', path);
       }
     }
   }
@@ -604,16 +584,16 @@ export class ANM {
     const [jointHashesOffset, , , vecsOffset, quatsOffset, framesOffset] = bs.readI32(6) as number[];
     
     if (jointHashesOffset <= 0) {
-      throw new Error('File does not contain joint hashes data');
+      throw new ANMError('File does not contain joint hashes data.', 'Read', path);
     }
     if (vecsOffset <= 0) {
-      throw new Error('File does not contain unique vectors data');
+      throw new ANMError('File does not contain unique vectors data.', 'Read', path);
     }
     if (quatsOffset <= 0) {
-      throw new Error('File does not contain unique quaternions data');
+      throw new ANMError('File does not contain unique quaternions data.', 'Read', path);
     }
     if (framesOffset <= 0) {
-      throw new Error('File does not contain frames data');
+      throw new ANMError('File does not contain frames data.', 'Read', path);
     }
 
     const vecCount = Math.floor((quatsOffset - vecsOffset) / 12);
@@ -684,13 +664,13 @@ export class ANM {
     const [, , , vecsOffset, quatsOffset, framesOffset] = bs.readI32(6) as number[];
     
     if (vecsOffset <= 0) {
-      throw new Error('File does not contain unique vectors data');
+      throw new ANMError('File does not contain unique vectors data.', 'Read', path);
     }
     if (quatsOffset <= 0) {
-      throw new Error('File does not contain unique quaternions data');
+      throw new ANMError('File does not contain unique quaternions data.', 'Read', path);
     }
     if (framesOffset <= 0) {
-      throw new Error('File does not contain frames data');
+      throw new ANMError('File does not contain frames data.', 'Read', path);
     }
 
     const vecCount = Math.floor((quatsOffset - vecsOffset) / 12);
@@ -872,16 +852,57 @@ export class ANM {
   }
 
   /**
-   * Converts the ANM to a JSON representation
+   * Converts the ANM to a JSON representation - matches Python __json__
    */
   toJSON(): Record<string, any> {
-    const result: Record<string, any> = {};
-    
-    if (this.signature !== undefined) result.signature = this.signature;
-    if (this.version !== undefined) result.version = this.version;
-    if (this.fileSize !== undefined) result.fileSize = this.fileSize;
-    if (this.formatToken !== undefined) result.formatToken = this.formatToken;
-    if (this.flags1 !== undefined) result.flags1 = this.flags1;
+    return {
+      signature: this.signature,
+      version: this.version,
+      file_size: this.file_size,
+      format_token: this.format_token,
+      flags1: this.flags1,
+      flags2: this.flags2,
+      duration: this.duration,
+      fps: this.fps,
+      error_metrics: this.error_metrics,
+      tracks: this.tracks
+    };
+  }
+
+  /**
+   * Stream method for consistent file I/O - matches Python stream method
+   * @param path - File path
+   * @param mode - File mode ('rb', 'wb')
+   * @param raw - Raw data or true for in-memory stream
+   */
+  stream(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
+    if (raw !== undefined) {
+      if (raw === true) {
+        return new BinStream(undefined, true);
+      } else {
+        return new BinStream(raw as ArrayBuffer);
+      }
+    }
+    // In a real implementation, you would handle file system operations
+    throw new Error('File system operations not implemented - use raw parameter');
+  }
+
+  /**
+   * Converts the ANM to a JSON representation - matches Python __json__
+   */
+  toJSON(): Record<string, any> {
+    const result: Record<string, any> = {
+      signature: this.signature,
+      version: this.version,
+      magic: this.magic,
+      flags: this.flags,
+      frame_count: this.frame_count,
+      joint_count: this.joint_count,
+      joint_hashes: this.joint_hashes,
+      poses: this.poses?.map(pose => pose.toJSON()),
+      tracks: this.tracks?.map(track => track.toJSON())
+    };
+
     if (this.flags2 !== undefined) result.flags2 = this.flags2;
     if (this.duration !== undefined) result.duration = this.duration;
     if (this.fps !== undefined) result.fps = this.fps;

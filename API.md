@@ -1,5 +1,27 @@
 # API Documentation
 
+## Python Compatibility
+
+This TypeScript library maintains 1:1 API compatibility with the Python pyritofile library. All method names, property names, and behaviors match the Python implementation exactly.
+
+### Key Changes for Python Alignment
+
+1. **Method Names**: All methods now use Python snake_case naming:
+   - `readU8()` → `read_u8()`
+   - `writeString()` → `write_s()`
+   - `readVec3()` → `read_vec3()`
+
+2. **Property Names**: All properties use Python snake_case naming:
+   - `binHash` → `bin_hash`
+   - `vertexStart` → `vertex_start`
+   - `boundingBox` → `bounding_box`
+
+3. **Function Names**: Module-level functions use Python snake_case:
+   - `readSkn()` → `read_skn()`
+   - `writeJson()` → `write_json()`
+
+4. **Backward Compatibility**: All old camelCase names remain available as deprecated aliases.
+
 ## Core Classes
 
 ### File Format Classes
@@ -22,13 +44,22 @@ class SKN {
   signature?: string;
   version?: number;
   flags?: number;
-  boundingBox?: BoundingBox;
-  boundingSphere?: BoundingSphere;
-  vertexType?: SKNVertexType;
-  vertexSize?: number;
+  bounding_box?: BoundingBox;        // Python: bounding_box
+  bounding_sphere?: BoundingSphere;  // Python: bounding_sphere
+  vertex_type?: SKNVertexType;       // Python: vertex_type
+  vertex_size?: number;              // Python: vertex_size
   submeshes: SKNSubmesh[];
   indices: number[];
   vertices: SKNVertex[];
+}
+
+class SKNSubmesh {
+  name?: string;
+  vertex_start?: number;             // Python: vertex_start
+  vertex_count?: number;             // Python: vertex_count
+  index_start?: number;              // Python: index_start
+  index_count?: number;              // Python: index_count
+  bin_hash?: string;                 // Python: bin_hash
 }
 
 enum SKNVertexType {
@@ -194,6 +225,8 @@ class Matrix4 {
 
 #### BinStream
 
+The BinStream class provides both TypeScript camelCase methods and Python snake_case methods for compatibility:
+
 ```typescript
 class BinStream {
   constructor(data?: ArrayBuffer | Uint8Array | Buffer);
@@ -202,51 +235,71 @@ class BinStream {
   tell(): number;
   seek(position: number, whence?: number): void;
   
-  // Read operations
-  readU8(count?: number): number | number[];
-  readU16(count?: number): number | number[];
-  readU32(count?: number): number | number[];
-  readU64(count?: number): number | number[];
-  readI8(count?: number): number | number[];
-  readI16(count?: number): number | number[];
-  readI32(count?: number): number | number[];
-  readI64(count?: number): number | number[];
-  readF32(count?: number): number | number[];
-  readF64(count?: number): number | number[];
-  readBool(count?: number): boolean | boolean[];
+  // Python-style read operations (recommended)
+  read_u8(count?: number): number[];        // Always returns array for Python compatibility
+  read_u16(count?: number): number[];
+  read_u32(count?: number): number[];
+  read_u64(count?: number): number[];
+  read_i8(count?: number): number[];
+  read_i16(count?: number): number[];
+  read_i32(count?: number): number[];
+  read_i64(count?: number): number[];
+  read_f32(count?: number): number[];
+  read_f64(count?: number): number[];
+  read_bool(count?: number): boolean[];
   
-  // NEW: Enhanced read operations
-  read(count: number): Uint8Array;                    // Read raw bytes
-  readStringSized16(encoding?: string): [string];     // Read length-prefixed string
+  // Python-style string operations
+  read_s(length: number, encoding?: string): string;           // Python: read_s
+  read_s_padded(length: number, encoding?: string): string;    // Python: read_s_padded
+  read_s_sized16(encoding?: string): string;                   // Python: read_s_sized16
+  read_s_sized32(encoding?: string): string;                   // Python: read_s_sized32
+  read_c_until0(encoding?: string): string;                    // Python: read_c_until0
+  read_c_sep_0(length: number, encoding?: string): string;     // Python: read_c_sep_0
+  read_ul(): number;                                           // Python: read_ul (for RST)
+  read_ull(): number;                                          // Python: read_ull (for RST)
   
-  // Write operations
-  writeU8(...values: number[]): void;
-  writeU16(...values: number[]): void;
-  writeU32(...values: number[]): void;
-  writeU64(...values: number[]): void;
-  writeI8(...values: number[]): void;
-  writeI16(...values: number[]): void;
-  writeI32(...values: number[]): void;
-  writeI64(...values: number[]): void;
-  writeF32(...values: number[]): void;
-  writeF64(...values: number[]): void;
-  writeBool(...values: boolean[]): void;
+  // Python-style vector operations
+  read_vec2(count?: number): Vector[];      // Python: read_vec2
+  read_vec3(count?: number): Vector[];      // Python: read_vec3
+  read_vec4(count?: number): Vector[];      // Python: read_vec4
+  read_quat(count?: number): Quaternion[];  // Python: read_quat
+  read_mtx4(count?: number): Matrix4[];     // Python: read_mtx4
   
-  // NEW: Enhanced write operations
-  writeBytes(data: Uint8Array): void;                 // Write raw bytes
-  writeStringSized16(value: string, encoding?: string): void; // Write length-prefixed string
+  // Python-style write operations
+  write_u8(...values: number[]): void;
+  write_u16(...values: number[]): void;
+  write_u32(...values: number[]): void;
+  write_u64(...values: number[]): void;
+  write_i8(...values: number[]): void;
+  write_i16(...values: number[]): void;
+  write_i32(...values: number[]): void;
+  write_i64(...values: number[]): void;
+  write_f32(...values: number[]): void;
+  write_f64(...values: number[]): void;
+  write_bool(...values: boolean[]): void;
   
-  // Vector operations
-  readVec2(count?: number): Vector | Vector[];
-  readVec3(count?: number): Vector | Vector[];
-  readVec4(count?: number): Vector | Vector[];
-  writeVec2(...vectors: Vector[]): void;
-  writeVec3(...vectors: Vector[]): void;
-  writeVec4(...vectors: Vector[]): void;
+  // Python-style string write operations
+  write_s(value: string, length?: number, encoding?: string): void;
+  write_s_padded(value: string, length: number, encoding?: string): void;
+  write_s_sized16(value: string, encoding?: string): void;
+  write_s_sized32(value: string, encoding?: string): void;
   
-  // String operations
-  readString(size: number, encoding?: string): string;
-  writeString(value: string, size?: number, encoding?: string): void;
+  // Python-style vector write operations
+  write_vec2(...vectors: Vector[]): void;
+  write_vec3(...vectors: Vector[]): void;
+  write_vec4(...vectors: Vector[]): void;
+  write_quat(...quaternions: Quaternion[]): void;
+  write_mtx4(...matrices: Matrix4[]): void;
+  
+  // Utility methods
+  pad(length: number): void;                // Python: pad
+  end(): void;                             // Python: end
+  
+  // Legacy TypeScript methods (deprecated but still available)
+  readU8(count?: number): number | number[];    // Use read_u8 instead
+  readString(size: number, encoding?: string): string;  // Use read_s instead
+  readVec3(count?: number): Vector | Vector[];  // Use read_vec3 instead
+  // ... other legacy methods
 }
 ```
 
@@ -506,9 +559,189 @@ for (const chunk of wad.chunks) {
 - **Zstd (3)**: Requires `@bokuweb/zstd-wasm` library
 - **ZstdChunked (4)**: Requires `@bokuweb/zstd-wasm` library
 
+## Python Compatibility Examples
+
+### Side-by-Side Comparison
+
+Here are examples showing identical usage between Python and TypeScript:
+
+#### Reading Files
+
+**Python:**
+```python
+from pyritofile import read_skn, read_bin, read_wad
+
+# Read files
+skn = read_skn('champion.skn')
+bin_data = read_bin('data.bin')
+wad = read_wad('archive.wad')
+
+# Access properties
+print(f"Vertices: {len(skn.vertices)}")
+print(f"Vertex type: {skn.vertex_type}")
+print(f"Bounding box: {skn.bounding_box}")
+```
+
+**TypeScript:**
+```typescript
+import { read_skn, read_bin, read_wad } from 'ts-ritofile';
+
+// Read files (identical syntax)
+const skn = read_skn('champion.skn');
+const binData = read_bin('data.bin');
+const wad = read_wad('archive.wad');
+
+// Access properties (identical names)
+console.log(`Vertices: ${skn.vertices.length}`);
+console.log(`Vertex type: ${skn.vertex_type}`);
+console.log(`Bounding box: ${skn.bounding_box}`);
+```
+
+#### Binary Stream Operations
+
+**Python:**
+```python
+from pyritofile.stream import BinStream
+
+# Create stream
+bs = BinStream(data)
+
+# Read data
+values = bs.read_u8(4)        # Returns [1, 2, 3, 4]
+position = bs.read_vec3()     # Returns [Vector(x, y, z)]
+text = bs.read_s(10)          # Read 10-character string
+matrix = bs.read_mtx4()       # Returns [Matrix4(...)]
+
+# Write data
+bs.write_u8(1, 2, 3, 4)
+bs.write_vec3(Vector(1, 2, 3))
+bs.write_s("hello", 10)
+```
+
+**TypeScript:**
+```typescript
+import { BinStream, Vector, Matrix4 } from 'ts-ritofile';
+
+// Create stream (identical)
+const bs = new BinStream(data);
+
+// Read data (identical syntax and return types)
+const values = bs.read_u8(4);        // Returns [1, 2, 3, 4]
+const position = bs.read_vec3();     // Returns [Vector(x, y, z)]
+const text = bs.read_s(10);          // Read 10-character string
+const matrix = bs.read_mtx4();       // Returns [Matrix4(...)]
+
+// Write data (identical)
+bs.write_u8(1, 2, 3, 4);
+bs.write_vec3(new Vector(1, 2, 3));
+bs.write_s("hello", 10);
+```
+
+#### Hash Functions
+
+**Python:**
+```python
+from pyritofile import bin_hash, wad_hash, FNV1a, CACHED_BIN_HASHES
+
+# Hash functions
+bin_hash_value = bin_hash('Characters/Ahri/Skins/Base')
+wad_hash_value = wad_hash('assets/characters/ahri.skn')
+fnv_hash = FNV1a('some_string')
+
+# Hash caching
+cache = CACHED_BIN_HASHES()
+hash1 = cache['file1.txt']  # Computes and caches
+hash2 = cache['file1.txt']  # Returns cached value
+```
+
+**TypeScript:**
+```typescript
+import { bin_hash, wad_hash, FNV1a, CACHED_BIN_HASHES } from 'ts-ritofile';
+
+// Hash functions (identical)
+const binHashValue = bin_hash('Characters/Ahri/Skins/Base');
+const wadHashValue = wad_hash('assets/characters/ahri.skn');
+const fnvHash = FNV1a('some_string');
+
+// Hash caching (identical)
+const cache = new CACHED_BIN_HASHES();
+const hash1 = cache['file1.txt'];  // Computes and caches
+const hash2 = cache['file1.txt'];  // Returns cached value
+```
+
+#### JSON Serialization
+
+**Python:**
+```python
+from pyritofile import write_json, to_json
+
+# Write to file
+write_json('output.json', skn)
+
+# Convert to string
+json_string = to_json(skn)
+```
+
+**TypeScript:**
+```typescript
+import { write_json, to_json } from 'ts-ritofile';
+
+// Write to file (identical)
+write_json('output.json', skn);
+
+// Convert to string (identical)
+const jsonString = to_json(skn);
+```
+
 ## Migration Guide
 
 ### Upgrading from Previous Versions
+
+#### Method Name Changes
+
+The library now uses Python snake_case naming for all methods and properties:
+
+```typescript
+// OLD (TypeScript style) → NEW (Python style)
+
+// BinStream methods
+stream.readU8(4)           → stream.read_u8(4)
+stream.readF32(2)          → stream.read_f32(2)
+stream.readVec3()          → stream.read_vec3()
+stream.readString(10)      → stream.read_s(10)
+stream.readCString()       → stream.read_c_until0()
+
+stream.writeU8(1, 2, 3)    → stream.write_u8(1, 2, 3)
+stream.writeVec3(vec)      → stream.write_vec3(vec)
+stream.writeString("hi")   → stream.write_s("hi")
+
+// Module-level functions
+readSkn('file.skn')        → read_skn('file.skn')
+writeJson('out.json', obj) → write_json('out.json', obj)
+toJson(obj)                → to_json(obj)
+
+// Class properties
+skn.binHash                → skn.bin_hash
+skn.vertexStart            → skn.vertex_start
+skn.boundingBox            → skn.bounding_box
+```
+
+#### Return Type Changes
+
+Python-style methods return arrays consistently for compatibility:
+
+```typescript
+// OLD: Returns single value or array depending on count
+const value = stream.readU8();     // Returns number
+const values = stream.readU8(4);   // Returns number[]
+
+// NEW: Always returns array for Python compatibility
+const value = stream.read_u8();    // Returns [number]
+const values = stream.read_u8(4);  // Returns number[]
+
+// To get single value from Python-style methods:
+const singleValue = stream.read_u8()[0];  // Get first element
+```
 
 #### New Properties Available
 

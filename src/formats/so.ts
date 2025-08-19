@@ -7,24 +7,20 @@ export enum SOFlag {
 }
 
 export class SO {
-  // Optional for SCO
-  pivot?: Vector;
-  
-  // Optional for SCB
-  flags?: SOFlag;
-  version?: number;
-  vertexType?: number;
-  boundingBox?: BoundingBox;
-  colors?: number[][];
-  
-  // Shared properties
+  // Python __slots__ equivalent properties
   signature?: string;
-  material?: string;
+  version?: number;
+  flags?: SOFlag;
   name?: string;
+  central?: Vector;
+  pivot?: Vector;
+  bounding_box?: BoundingBox;
+  material?: string;
+  vertex_type?: number;
   indices: number[] = [];
   positions: Vector[] = [];
-  central?: Vector;
   uvs: Vector[] = [];
+  colors?: number[][];
 
   constructor(
     signature?: string,
@@ -33,9 +29,9 @@ export class SO {
     name?: string,
     central?: Vector,
     pivot?: Vector,
-    boundingBox?: BoundingBox,
+    bounding_box?: BoundingBox,
     material?: string,
-    vertexType?: number,
+    vertex_type?: number,
     indices: number[] = [],
     positions: Vector[] = [],
     uvs: Vector[] = [],
@@ -47,9 +43,9 @@ export class SO {
     this.name = name;
     this.central = central;
     this.pivot = pivot;
-    this.boundingBox = boundingBox;
+    this.bounding_box = bounding_box;
     this.material = material;
-    this.vertexType = vertexType;
+    this.vertex_type = vertex_type;
     this.indices = indices;
     this.positions = positions;
     this.uvs = uvs;
@@ -62,235 +58,253 @@ export class SO {
       version: this.version,
       flags: this.flags,
       name: this.name,
-      central: this.central?.toJSON(),
-      pivot: this.pivot?.toJSON(),
-      boundingBox: this.boundingBox?.toJSON(),
+      central: this.central,
+      pivot: this.pivot,
+      bounding_box: this.bounding_box,
       material: this.material,
-      vertexType: this.vertexType,
+      vertex_type: this.vertex_type,
       indices: this.indices,
-      positions: this.positions.map(p => p.toJSON()),
-      uvs: this.uvs.map(uv => uv.toJSON()),
+      positions: this.positions,
+      uvs: this.uvs,
       colors: this.colors
     };
   }
 
   /**
-   * Read SCO file format (text-based)
-   * @param path - File path (unused when raw is provided)
-   * @param raw - Raw string data or ArrayBuffer to parse
+   * Stream method for consistent file I/O
+   * @param path - File path
+   * @param mode - File mode ('r', 'w', 'rb', 'wb')
+   * @param raw - Raw data or true for in-memory stream
    */
-  readSCO(path?: string, raw?: string | ArrayBuffer): void {
-    if (!raw && !path) {
-      throw new Error('Either path or raw data must be provided');
-    }
-
-    let content: string;
-    if (raw) {
-      if (typeof raw === 'string') {
-        content = raw;
+  stream(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
+    if (raw !== undefined) {
+      if (raw === true) {
+        return new BinStream(undefined, true);
       } else {
-        // Convert ArrayBuffer to string (assuming UTF-8 encoding)
-        content = new TextDecoder('utf-8').decode(raw);
+        return new BinStream(raw as ArrayBuffer);
       }
-    } else {
-      // In a real implementation, you would read from file system
-      // For now, we'll assume raw data is always provided in tests
-      throw new Error('File system reading not implemented - use raw parameter');
     }
+    // In a real implementation, you would handle file system operations
+    throw new Error('File system operations not implemented - use raw parameter');
+  }
 
-    const lines = content.split('\n').map(line => line.replace('\r', ''));
-    
+  /**
+   * Stream method for SCO files (text-based)
+   * @param path - File path
+   * @param mode - File mode ('r', 'w')
+   * @param raw - Raw string data or true for in-memory stream
+   */
+  stream_sco(path: string, mode: string, raw?: string | ArrayBuffer | boolean): { readlines?: () => string[], write?: (data: string) => void, getvalue?: () => string } {
+    if (raw !== undefined) {
+      if (raw === true) {
+        let content = '';
+        return {
+          write: (data: string) => { content += data; },
+          getvalue: () => content
+        };
+      } else {
+        const stringData = typeof raw === 'string' ? raw : new TextDecoder('ascii').decode(raw as ArrayBuffer);
+        return {
+          readlines: () => stringData.split('\n').map(line => line.replace('\r', ''))
+        };
+      }
+    }
+    // In a real implementation, you would handle file system operations
+    throw new Error('File system operations not implemented - use raw parameter');
+  }
+
+  /**
+   * Stream method for SCB files (binary)
+   * @param path - File path
+   * @param mode - File mode ('rb', 'wb')
+   * @param raw - Raw binary data or true for in-memory stream
+   */
+  stream_scb(path: string, mode: string, raw?: ArrayBuffer | boolean): BinStream {
+    if (raw !== undefined) {
+      if (raw === true) {
+        return new BinStream(undefined, true);
+      } else {
+        return new BinStream(raw as ArrayBuffer);
+      }
+    }
+    // In a real implementation, you would handle file system operations
+    throw new Error('File system operations not implemented - use raw parameter');
+  }
+
+  /**
+   * Read SCO file format (text-based) - matches Python read_sco exactly
+   * @param path - File path
+   * @param raw - Raw string data as ArrayBuffer
+   */
+  read_sco(path: string, raw?: ArrayBuffer): void {
+    const f = this.stream_sco(path, 'r', raw);
+    const lines = f.readlines!();
+
     this.signature = lines[0];
     if (this.signature !== '[ObjectBegin]') {
-      throw new Error(`Wrong file signature: ${this.signature}`);
+      throw new WrongFileSignatureError('SCO', path, this.signature);
     }
 
     let index = 1;
+    const len1234 = lines.length;
     this.indices = [];
     this.positions = [];
     this.uvs = [];
 
-    while (index < lines.length) {
-      const line = lines[index].trim();
-      if (!line) {
+    while (index < len1234) {
+      const inp = lines[index].split(/\s+/);
+      if (inp.length === 0) {
         index++;
         continue;
       }
 
-      const parts = line.split(/\s+/);
-      if (parts.length === 0) {
-        index++;
-        continue;
-      }
-
-      if (parts[0] === 'Name=') {
-        this.name = parts[1];
-      } else if (parts[0] === 'CentralPoint=') {
+      if (inp[0] === 'Name=') {
+        this.name = inp[1];
+      } else if (inp[0] === 'CentralPoint=') {
         this.central = new Vector(
-          parseFloat(parts[1]),
-          parseFloat(parts[2]),
-          parseFloat(parts[3])
+          parseFloat(inp[1]),
+          parseFloat(inp[2]),
+          parseFloat(inp[3])
         );
-      } else if (parts[0] === 'PivotPoint=') {
+      } else if (inp[0] === 'PivotPoint=') {
         this.pivot = new Vector(
-          parseFloat(parts[1]),
-          parseFloat(parts[2]),
-          parseFloat(parts[3])
+          parseFloat(inp[1]),
+          parseFloat(inp[2]),
+          parseFloat(inp[3])
         );
-      } else if (parts[0] === 'Verts=') {
-        const vertexCount = parseInt(parts[1]);
-        for (let i = index + 1; i < index + 1 + vertexCount; i++) {
-          const vertexParts = lines[i].trim().split(/\s+/);
+      } else if (inp[0] === 'Verts=') {
+        const vertex_count = parseInt(inp[1]);
+        for (let i = index + 1; i < index + 1 + vertex_count; i++) {
+          const inp2 = lines[i].split(/\s+/);
           this.positions.push(new Vector(
-            parseFloat(vertexParts[0]),
-            parseFloat(vertexParts[1]),
-            parseFloat(vertexParts[2])
+            parseFloat(inp2[0]),
+            parseFloat(inp2[1]),
+            parseFloat(inp2[2])
           ));
         }
-        index = index + vertexCount;
-      } else if (parts[0] === 'Faces=') {
-        const faceCount = parseInt(parts[1]);
-        for (let i = index + 1; i < index + 1 + faceCount; i++) {
-          const faceParts = lines[i].replace(/\t/g, ' ').trim().split(/\s+/);
-          
+        index = index + vertex_count;
+        continue;
+      } else if (inp[0] === 'Faces=') {
+        const face_count = parseInt(inp[1]);
+        for (let i = index + 1; i < index + 1 + face_count; i++) {
+          const inp2 = lines[i].replace(/\t/g, ' ').split(/\s+/);
+
           // Skip bad faces
-          const face = [parseInt(faceParts[1]), parseInt(faceParts[2]), parseInt(faceParts[3])];
+          const face = [parseInt(inp2[1]), parseInt(inp2[2]), parseInt(inp2[3])];
           if (face[0] === face[1] || face[1] === face[2] || face[2] === face[0]) {
             continue;
           }
-          
           this.indices.push(...face);
-          this.material = faceParts[4];
 
-          // UV coordinates: u v, u v, u v
-          this.uvs.push(new Vector(parseFloat(faceParts[5]), parseFloat(faceParts[6])));
-          this.uvs.push(new Vector(parseFloat(faceParts[7]), parseFloat(faceParts[8])));
-          this.uvs.push(new Vector(parseFloat(faceParts[9]), parseFloat(faceParts[10])));
+          this.material = inp2[4];
+
+          // u v, u v, u v
+          this.uvs.push(new Vector(parseFloat(inp2[5]), parseFloat(inp2[6])));
+          this.uvs.push(new Vector(parseFloat(inp2[7]), parseFloat(inp2[8])));
+          this.uvs.push(new Vector(parseFloat(inp2[9]), parseFloat(inp2[10])));
         }
-        index = index + faceCount;
+        index = index + face_count;
+        continue;
       }
-      
+
       index++;
     }
   }
 
   /**
-   * Write SCO file format (text-based)
-   * @param path - File path (unused when raw is true)
-   * @param raw - If true, return ArrayBuffer data instead of writing to file
-   * @returns ArrayBuffer if raw is true, undefined otherwise
+   * Write SCO file format (text-based) - matches Python write_sco exactly
+   * @param path - File path
+   * @param raw - If true, return string data instead of writing to file
+   * @returns string if raw is true, undefined otherwise
    */
-  writeSCO(path?: string, raw?: boolean): ArrayBuffer | void {
-    let output = '';
+  write_sco(path: string, raw?: boolean): string | undefined {
+    const f = this.stream_sco(path, 'w', raw);
     
-    output += '[ObjectBegin]\n';
-    output += `Name= ${this.name}\n`;
+    f.write!('[ObjectBegin]\n');
+    f.write!(`Name= ${this.name}\n`);
+    f.write!(`CentralPoint= ${this.central!.x.toFixed(4)} ${this.central!.y.toFixed(4)} ${this.central!.z!.toFixed(4)}\n`);
     
-    if (this.central) {
-      output += `CentralPoint= ${this.central.x.toFixed(4)} ${this.central.y.toFixed(4)} ${this.central.z!.toFixed(4)}\n`;
+    if (this.pivot !== undefined) {
+      f.write!(`PivotPoint= ${this.pivot.x.toFixed(4)} ${this.pivot.y.toFixed(4)} ${this.pivot.z!.toFixed(4)}\n`);
     }
     
-    if (this.pivot) {
-      output += `PivotPoint= ${this.pivot.x.toFixed(4)} ${this.pivot.y.toFixed(4)} ${this.pivot.z!.toFixed(4)}\n`;
-    }
-    
-    output += `Verts= ${this.positions.length}\n`;
+    f.write!(`Verts= ${this.positions.length}\n`);
     for (const position of this.positions) {
-      output += `${position.x.toFixed(4)} ${position.y.toFixed(4)} ${position.z!.toFixed(4)}\n`;
+      f.write!(`${position.x.toFixed(4)} ${position.y.toFixed(4)} ${position.z!.toFixed(4)}\n`);
     }
     
-    const faceCount = this.indices.length / 3;
-    output += `Faces= ${faceCount}\n`;
-    for (let i = 0; i < faceCount; i++) {
+    const face_count = Math.floor(this.indices.length / 3);
+    f.write!(`Faces= ${face_count}\n`);
+    for (let i = 0; i < face_count; i++) {
       const index = i * 3;
-      output += '3\t';
-      output += ` ${this.indices[index].toString().padStart(5)}`;
-      output += ` ${this.indices[index + 1].toString().padStart(5)}`;
-      output += ` ${this.indices[index + 2].toString().padStart(5)}`;
-      output += `\t${this.material!.padStart(20)}\t`;
-      output += `${this.uvs[index].x.toFixed(12)} ${this.uvs[index].y.toFixed(12)} `;
-      output += `${this.uvs[index + 1].x.toFixed(12)} ${this.uvs[index + 1].y.toFixed(12)} `;
-      output += `${this.uvs[index + 2].x.toFixed(12)} ${this.uvs[index + 2].y.toFixed(12)}\n`;
+      f.write!('3\t');
+      f.write!(` ${this.indices[index].toString().padStart(5)}`);
+      f.write!(` ${this.indices[index + 1].toString().padStart(5)}`);
+      f.write!(` ${this.indices[index + 2].toString().padStart(5)}`);
+      f.write!(`\t${this.material!.padStart(20)}\t`);
+      f.write!(`${this.uvs[index].x.toFixed(12)} ${this.uvs[index].y.toFixed(12)} `);
+      f.write!(`${this.uvs[index + 1].x.toFixed(12)} ${this.uvs[index + 1].y.toFixed(12)} `);
+      f.write!(`${this.uvs[index + 2].x.toFixed(12)} ${this.uvs[index + 2].y.toFixed(12)}\n`);
     }
-    output += '[ObjectEnd]';
+    f.write!('[ObjectEnd]');
     
-    if (raw) {
-      // Convert string to ArrayBuffer
-      return new TextEncoder().encode(output).buffer;
-    }
-    
-    // In a real implementation, you would write to file system
-    throw new Error('File system writing not implemented - use raw parameter');
+    return raw ? f.getvalue!() : undefined;
   }
 
   /**
-   * Read SCB file format (binary)
-   * @param path - File path (unused when raw is provided)
+   * Read SCB file format (binary) - matches Python read_scb exactly
+   * @param path - File path
    * @param raw - Raw binary data to parse
    */
-  readSCB(path?: string, raw?: ArrayBuffer | Uint8Array | Buffer): void {
-    if (!raw && !path) {
-      throw new Error('Either path or raw data must be provided');
-    }
-
-    if (!raw) {
-      // In a real implementation, you would read from file system
-      throw new Error('File system reading not implemented - use raw parameter');
-    }
-
-    const bs = new BinStream(raw);
+  read_scb(path: string, raw?: ArrayBuffer): void {
+    const bs = this.stream_scb(path, 'rb', raw);
     
-    this.signature = bs.readString(8, 'ascii') as string;
+    this.signature = bs.read_s(8)[0];
     if (this.signature !== 'r3d2Mesh') {
-      throw new Error(`Wrong file signature: ${this.signature}`);
+      throw new WrongFileSignatureError('SCB', path, this.signature);
     }
 
-    const [major, minor] = bs.readU16(2) as number[];
+    const [major, minor] = bs.read_u16(2);
     this.version = parseFloat(`${major}.${minor}`);
-    if (major !== 3 && major !== 2 && minor !== 1) {
-      throw new Error(`Unsupported file version: ${major}.${minor}`);
+    if (![3, 2].includes(major) && minor !== 1) {
+      throw new UnsupportedFileVersionError('SCB', path, `${major}.${minor}`);
     }
 
-    this.name = bs.readString(128, 'ascii', true).replace(/\0/g, '');
-    const [vertexCount, faceCount, flagsValue] = bs.readU32(3) as number[];
-    this.flags = flagsValue as SOFlag;
+    this.name = bs.read_s_padded(128)[0];
+    const [vertex_count, face_count, flags_value] = bs.read_u32(3);
+    this.flags = flags_value as SOFlag;
 
     // Bounding box
-    const minVec = bs.readVec3() as Vector;
-    const maxVec = bs.readVec3() as Vector;
-    this.boundingBox = new BoundingBox(minVec, maxVec);
+    this.bounding_box = [bs.read_vec3()[0], bs.read_vec3()[0]] as any;
 
     if (major === 3 && minor === 2) {
-      this.vertexType = bs.readU32() as number;
+      this.vertex_type = bs.read_u32()[0];
     }
 
-    this.positions = bs.readVec3(vertexCount) as Vector[];
-    
-    if (this.vertexType !== undefined && this.vertexType >= 1) {
+    this.positions = bs.read_vec3(vertex_count);
+    if (this.vertex_type !== undefined && this.vertex_type >= 1) {
       this.colors = [];
-      for (let i = 0; i < vertexCount; i++) {
-        this.colors.push(bs.readU8(4) as number[]);
+      for (let i = 0; i < vertex_count; i++) {
+        this.colors.push(bs.read_u8(4));
       }
     }
 
-    this.central = bs.readVec3() as Vector;
+    this.central = bs.read_vec3()[0];
     this.indices = [];
     this.uvs = [];
     
-    for (let i = 0; i < faceCount; i++) {
-      const face = bs.readU32(3) as number[];
-      
-      // Skip bad faces
+    for (let i = 0; i < face_count; i++) {
+      const face = bs.read_u32(3);
       if (face[0] === face[1] || face[1] === face[2] || face[2] === face[0]) {
         continue;
       }
-      
       this.indices.push(...face);
-      this.material = bs.readString(64, 'ascii', true).replace(/\0/g, '');
-      
-      const uvs = bs.readF32(6) as number[];
-      
-      // u u u, v v v format
+
+      this.material = bs.read_s_padded(64)[0];
+
+      const uvs = bs.read_f32(6);
+
+      // u u u, v v v
       this.uvs.push(new Vector(uvs[0], uvs[3]));
       this.uvs.push(new Vector(uvs[1], uvs[4]));
       this.uvs.push(new Vector(uvs[2], uvs[5]));
@@ -298,16 +312,15 @@ export class SO {
   }
 
   /**
-   * Write SCB file format (binary)
-   * @param path - File path (unused when raw is true)
+   * Write SCB file format (binary) - matches Python write_scb exactly
+   * @param path - File path
    * @param raw - If true, return ArrayBuffer instead of writing to file
    * @returns ArrayBuffer if raw is true, undefined otherwise
    */
-  writeSCB(path?: string, raw?: boolean): ArrayBuffer | void {
-    // Calculate bounding box
-    const getBoundingBox = (): [Vector, Vector] => {
-      const min = new Vector(Infinity, Infinity, Infinity);
-      const max = new Vector(-Infinity, -Infinity, -Infinity);
+  write_scb(path: string, raw?: boolean): ArrayBuffer | undefined {
+    const get_bounding_box = (): [Vector, Vector] => {
+      const min = new Vector(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+      const max = new Vector(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY);
       
       for (const position of this.positions) {
         if (min.x > position.x) min.x = position.x;
@@ -321,56 +334,40 @@ export class SO {
       return [min, max];
     };
 
-    const bs = new BinStream(undefined, true);
+    const bs = this.stream_scb(path, 'wb', raw);
     
-    // Signature and version
-    bs.writeString('r3d2Mesh', 8, 'ascii');
-    bs.writeU16(3, 2);
-    
-    // Name (padded to 128 bytes)
-    bs.writeString('', 128, 'ascii');
-    
-    // Vertex count, face count, flags
-    const faceCount = this.indices.length / 3;
-    bs.writeU32(this.positions.length, faceCount, this.flags?.valueOf() || 0);
-    
-    // Bounding box
-    const [minVec, maxVec] = getBoundingBox();
-    bs.writeVec3(minVec, maxVec);
-    
-    // Vertex type
-    bs.writeU32(0);
-    
+    // Signature, version
+    bs.write_s('r3d2Mesh');
+    bs.write_u16(3, 2);
+    // Name but nothing is fine
+    bs.write_s_padded('', 128);
+    // Position count, face count, flags
+    const face_count = Math.floor(this.indices.length / 3);
+    bs.write_u32(this.positions.length, face_count, this.flags!.valueOf());
+    bs.write_vec3(...get_bounding_box()); // Bounding box
+    bs.write_u32(0); // Vertex color
     // Positions
-    bs.writeVec3(...this.positions);
-    
-    // Central point
-    bs.writeVec3(this.central!);
-    
+    bs.write_vec3(...this.positions);
+    // Central
+    bs.write_vec3(this.central!);
     // Faces
-    for (let i = 0; i < faceCount; i++) {
+    for (let i = 0; i < face_count; i++) {
       const index = i * 3;
-      bs.writeU32(
+      bs.write_u32(
         this.indices[index],
         this.indices[index + 1],
         this.indices[index + 2]
       );
-      
-      bs.writeString(this.material!, 64, 'ascii');
-      
-      // UV coordinates in u u u, v v v format
-      bs.writeF32(
+
+      bs.write_s_padded(this.material!, 64);
+      // u u u, v v v
+      bs.write_f32(
         this.uvs[index].x, this.uvs[index + 1].x, this.uvs[index + 2].x,
         this.uvs[index].y, this.uvs[index + 1].y, this.uvs[index + 2].y
       );
     }
     
-    if (raw) {
-      return bs.getBuffer();
-    }
-    
-    // In a real implementation, you would write to file system
-    throw new Error('File system writing not implemented - use raw parameter');
+    return raw ? bs.getBuffer() : undefined;
   }
 
   /**
@@ -378,21 +375,21 @@ export class SO {
    * @param path - File path
    * @param raw - Raw data (string for SCO, binary for SCB)
    */
-  read(path: string, raw?: string | ArrayBuffer | Uint8Array | Buffer): void {
+  read(path: string, raw?: string | ArrayBuffer): void {
     if (raw) {
       if (typeof raw === 'string') {
-        this.readSCO(path, raw);
+        this.read_sco(path, new TextEncoder().encode(raw).buffer);
       } else {
-        this.readSCB(path, raw);
+        this.read_scb(path, raw);
       }
     } else {
       // Determine format by file extension
       if (path.toLowerCase().endsWith('.sco')) {
-        this.readSCO(path);
+        this.read_sco(path);
       } else if (path.toLowerCase().endsWith('.scb')) {
-        this.readSCB(path);
+        this.read_scb(path);
       } else {
-        throw new Error('Cannot determine file format from extension. Use readSCO or readSCB directly.');
+        throw new Error('Cannot determine file format from extension. Use read_sco or read_scb directly.');
       }
     }
   }
@@ -403,13 +400,19 @@ export class SO {
    * @param raw - If true, return data instead of writing to file
    * @returns Data if raw is true, undefined otherwise
    */
-  write(path: string, raw?: boolean): string | ArrayBuffer | void {
+  write(path: string, raw?: boolean): string | ArrayBuffer | undefined {
     if (path.toLowerCase().endsWith('.sco')) {
-      return this.writeSCO(path, raw);
+      return this.write_sco(path, raw);
     } else if (path.toLowerCase().endsWith('.scb')) {
-      return this.writeSCB(path, raw);
+      return this.write_scb(path, raw);
     } else {
-      throw new Error('Cannot determine file format from extension. Use writeSCO or writeSCB directly.');
+      throw new Error('Cannot determine file format from extension. Use write_sco or write_scb directly.');
     }
   }
+
+  // Backward compatibility aliases
+  readSCO = this.read_sco;
+  writeSCO = this.write_sco;
+  readSCB = this.read_scb;
+  writeSCB = this.write_scb;
 }

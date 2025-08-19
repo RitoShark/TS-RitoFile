@@ -18,31 +18,29 @@ export class PyritoFileError extends Error {
 
 /**
  * Error thrown when a file has an incorrect signature/magic number
+ * Matches Python's Exception format: "pyRitoFile: Failed: Read {FORMAT} {path}: Wrong file signature: {signature}"
  */
 export class WrongFileSignatureError extends PyritoFileError {
-  public readonly expected: string | number;
-  public readonly actual: string | number;
+  public readonly format: string;
+  public readonly path: string;
+  public readonly signature: string | number;
 
-  constructor(expected: string | number, actual: string | number) {
-    let message: string;
+  constructor(format: string, path: string, signature: string | number, expectedSignature?: string | number) {
+    let signatureStr: string;
     
-    if (typeof expected === 'string' && typeof actual === 'string') {
-      message = `Wrong file signature: expected '${expected}', got '${actual}'`;
-    } else if (typeof expected === 'number' && typeof actual === 'number') {
-      const expectedHex = expected.toString(16).toUpperCase().padStart(8, '0');
-      const actualHex = actual.toString(16).toUpperCase().padStart(8, '0');
-      message = `Wrong file signature: expected 0x${expectedHex}, got 0x${actualHex}`;
+    if (typeof signature === 'string') {
+      signatureStr = signature;
     } else {
-      // Mixed types - convert to string representation
-      const expectedStr = typeof expected === 'string' ? `'${expected}'` : `0x${expected.toString(16).toUpperCase().padStart(8, '0')}`;
-      const actualStr = typeof actual === 'string' ? `'${actual}'` : `0x${actual.toString(16).toUpperCase().padStart(8, '0')}`;
-      message = `Wrong file signature: expected ${expectedStr}, got ${actualStr}`;
+      signatureStr = `0x${signature.toString(16).toUpperCase().padStart(8, '0')}`;
     }
+    
+    const message = `pyRitoFile: Failed: Read ${format} ${path}: Wrong file signature: ${signatureStr}`;
     
     super(message, 'WRONG_FILE_SIGNATURE');
     this.name = 'WrongFileSignatureError';
-    this.expected = expected;
-    this.actual = actual;
+    this.format = format;
+    this.path = path;
+    this.signature = signature;
 
     if (Error.captureStackTrace) {
       Error.captureStackTrace(this, WrongFileSignatureError);
@@ -52,19 +50,42 @@ export class WrongFileSignatureError extends PyritoFileError {
 
 /**
  * Error thrown when a file version is not supported
+ * Matches Python's Exception format: "pyRitoFile: Failed: Read {FORMAT} {path}: Unsupported file version: {version}"
  */
 export class UnsupportedFileVersionError extends PyritoFileError {
+  public readonly format: string;
+  public readonly path: string;
   public readonly version: string | number;
 
-  constructor(version: string | number) {
-    const message = `Unsupported file version: ${version}`;
+  constructor(format: string, path: string, version: string | number) {
+    const message = `pyRitoFile: Failed: Read ${format} ${path}: Unsupported file version: ${version}`;
     
     super(message, 'UNSUPPORTED_FILE_VERSION');
     this.name = 'UnsupportedFileVersionError';
+    this.format = format;
+    this.path = path;
     this.version = version;
 
     if (Error.captureStackTrace) {
       Error.captureStackTrace(this, UnsupportedFileVersionError);
+    }
+  }
+}
+
+/**
+ * Error thrown when a method is used incorrectly
+ * Matches Python's InvalidMethodUsage exception pattern
+ */
+export class InvalidMethodUsageError extends PyritoFileError {
+  public readonly method: string;
+
+  constructor(message: string, method?: string) {
+    super(message, 'INVALID_METHOD_USAGE');
+    this.name = 'InvalidMethodUsageError';
+    this.method = method || 'unknown';
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, InvalidMethodUsageError);
     }
   }
 }
@@ -122,6 +143,59 @@ export class HashError extends PyritoFileError {
 
     if (Error.captureStackTrace) {
       Error.captureStackTrace(this, HashError);
+    }
+  }
+}
+
+/**
+ * Error thrown for general file reading/writing failures
+ * Matches Python's Exception format: "pyRitoFile: Failed: Read {FORMAT} {path}: {specific_message}"
+ */
+export class FileOperationError extends PyritoFileError {
+  public readonly operation: 'Read' | 'Write';
+  public readonly format: string;
+  public readonly path: string;
+
+  constructor(operation: 'Read' | 'Write', format: string, path: string, specificMessage: string) {
+    const message = `pyRitoFile: Failed: ${operation} ${format} ${path}: ${specificMessage}`;
+    
+    super(message, 'FILE_OPERATION_ERROR');
+    this.name = 'FileOperationError';
+    this.operation = operation;
+    this.format = format;
+    this.path = path;
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, FileOperationError);
+    }
+  }
+}
+
+/**
+ * Error thrown for ANM-specific errors
+ * Matches Python's Exception format for ANM files
+ */
+export class ANMError extends PyritoFileError {
+  public readonly operation?: 'Read' | 'Write';
+  public readonly path?: string;
+
+  constructor(message: string, operation?: 'Read' | 'Write', path?: string) {
+    let fullMessage: string;
+    if (operation && path) {
+      fullMessage = `pyRitoFile: Failed: ${operation} ANM${path ? ` ${path}` : ''}: ${message}`;
+    } else if (operation) {
+      fullMessage = `pyRitoFile: Failed: ${operation} ANM: ${message}`;
+    } else {
+      fullMessage = message;
+    }
+    
+    super(fullMessage, 'ANM_ERROR');
+    this.name = 'ANMError';
+    this.operation = operation;
+    this.path = path;
+
+    if (Error.captureStackTrace) {
+      Error.captureStackTrace(this, ANMError);
     }
   }
 }

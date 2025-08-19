@@ -2,8 +2,248 @@
 import { BinStream } from '../stream';
 import { WrongFileSignatureError, UnsupportedFileVersionError, StreamError, CompressionError } from '../errors';
 
+// Import xxhash for hash functions
+import xxhash from 'xxhash-wasm';
+import type { XXHashAPI } from 'xxhash-wasm';
+
+// Initialize xxhash - this will be a promise that resolves to the hash API
+let xxhashAPI: Promise<XXHashAPI> | null = null;
+
+async function getXXHashAPI(): Promise<XXHashAPI> {
+  if (!xxhashAPI) {
+    xxhashAPI = xxhash();
+  }
+  return xxhashAPI;
+}
+
 /**
- * Enum representing different compression types in WAD files
+ * Signature to extension mapping dictionary - matches Python wad.py signature_to_extension
+ */
+export const signature_to_extension: Record<string, string> = {
+  'OggS': 'ogg',
+  '00010000': 'ttf',
+  '1a45dfa3': 'webm',
+  'true': 'ttf',
+  'OTTO\0': 'otf',
+  '"use strict";': 'min.js',
+  '<template ': 'template.html',
+  '<!-- Elements -->': 'template.html',
+  'DDS ': 'dds',
+  '<svg': 'svg',
+  'PROP': 'bin',
+  'PTCH': 'bin',
+  'BKHD': 'bnk',
+  'r3d2Mesh': 'scb',
+  'r3d2anmd': 'anm',
+  'r3d2canm': 'anm',
+  'r3d2sklt': 'skl',
+  'r3d2': 'wpk',
+  '33221100': 'skn',
+  'PreLoadBuildingBlocks = {': 'preload',
+  '\x1bLuaQ\x00\x01\x04\x04': 'luabin',
+  '\x1bLuaQ\x00\x01\x04\x08': 'luabin64',
+  '023d0028': 'troybin',
+  '[ObjectBegin]': 'sco',
+  'OEGM': 'mapgeo',
+  'TEX\0': 'tex',
+  'RW': 'wad'
+};
+
+/**
+ * Guesses file extension based on data signature - matches Python wad.py guess_extension
+ * @param data - File data to analyze
+ * @returns Guessed extension or undefined
+ */
+export function guess_extension(data: Uint8Array): string | undefined {
+  if (data.length < 4) return undefined;
+
+  // Special case: SKL files have a specific signature at offset 4-8
+  if (data.length >= 8 && 
+      arrayEquals(data.slice(4, 8), new Uint8Array([0xc3, 0x4f, 0xfd, 0x22]))) {
+    return 'skl';
+  }
+
+  // Check for r3d2 variants (must be checked before other signatures)
+  if (data.length >= 8) {
+    const r3d2 = new Uint8Array([0x72, 0x33, 0x64, 0x32]); // 'r3d2'
+    if (arrayEquals(data.slice(0, 4), r3d2)) {
+      const next4 = data.slice(4, 8);
+      if (arrayEquals(next4, new Uint8Array([0x4D, 0x65, 0x73, 0x68]))) return 'scb'; // 'Mesh'
+      if (arrayEquals(next4, new Uint8Array([0x61, 0x6E, 0x6D, 0x64]))) return 'anm'; // 'anmd'
+      if (arrayEquals(next4, new Uint8Array([0x63, 0x61, 0x6E, 0x6D]))) return 'anm'; // 'canm'
+      if (arrayEquals(next4, new Uint8Array([0x73, 0x6B, 0x6C, 0x74]))) return 'skl'; // 'sklt'
+      return 'wpk'; // Default r3d2
+    }
+  }
+
+  // Define signature mappings based on Python implementation
+  const signatures: Array<[Uint8Array, string]> = [
+    // Binary signatures
+    [new Uint8Array([0x4F, 0x67, 0x67, 0x53]), 'ogg'], // 'OggS'
+    [new Uint8Array([0x00, 0x01, 0x00, 0x00]), 'ttf'],
+    [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), 'webm'],
+    [new Uint8Array([0x74, 0x72, 0x75, 0x65]), 'ttf'], // 'true'
+    [new Uint8Array([0x4F, 0x54, 0x54, 0x4F, 0x00]), 'otf'], // 'OTTO\0'
+    [new Uint8Array([0x44, 0x44, 0x53, 0x20]), 'dds'], // 'DDS '
+    [new Uint8Array([0x50, 0x52, 0x4F, 0x50]), 'bin'], // 'PROP'
+    [new Uint8Array([0x50, 0x54, 0x43, 0x48]), 'bin'], // 'PTCH'
+    [new Uint8Array([0x42, 0x4B, 0x48, 0x44]), 'bnk'], // 'BKHD'
+    [new Uint8Array([0x33, 0x22, 0x11, 0x00]), 'skn'],
+    [new Uint8Array([0x4F, 0x45, 0x47, 0x4D]), 'mapgeo'], // 'OEGM'
+    [new Uint8Array([0x54, 0x45, 0x58, 0x00]), 'tex'], // 'TEX\0'
+    [new Uint8Array([0x52, 0x57]), 'wad'], // 'RW'
+    [new Uint8Array([0x02, 0x3d, 0x00, 0x28]), 'troybin'], // troybin signature
+    
+    // Lua binary signatures
+    [new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00, 0x01, 0x04, 0x04]), 'luabin'], // '\x1bLuaQ\x00\x01\x04\x04'
+    [new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00, 0x01, 0x04, 0x08]), 'luabin64'], // '\x1bLuaQ\x00\x01\x04\x08'
+  ];
+
+  // Check binary signatures
+  for (const [signature, extension] of signatures) {
+    if (data.length >= signature.length && 
+        arrayEquals(data.slice(0, signature.length), signature)) {
+      return extension;
+    }
+  }
+
+  // Check for text-based formats
+  const textDecoder = new TextDecoder('utf-8', { fatal: false });
+  try {
+    // Use a larger sample for text detection to match Python behavior
+    const sampleSize = Math.min(25, data.length);
+    const text = textDecoder.decode(data.slice(0, sampleSize));
+    
+    // Text-based format detection (order matters - check longer patterns first)
+    if (text.startsWith('PreLoadBuildingBlocks = {')) return 'preload';
+    if (text.startsWith('<!-- Elements -->')) return 'template.html';
+    if (text.startsWith('"use strict";')) return 'min.js';
+    if (text.startsWith('<template ')) return 'template.html';
+    if (text.startsWith('[ObjectBegin]')) return 'sco';
+    if (text.startsWith('<svg')) return 'svg';
+  } catch {
+    // Ignore decode errors for binary data
+  }
+
+  return undefined;
+}
+
+/**
+ * Parses extension from file path - matches Python wad.py parse_extension
+ * @param path - File path to analyze
+ * @returns Parsed extension or undefined
+ */
+export function parse_extension(path: string): string | undefined {
+  if (path.endsWith('.wad.client')) {
+    return 'wad';
+  }
+  
+  for (const extension of Object.values(signature_to_extension)) {
+    if (path.endsWith(extension)) {
+      return extension;
+    }
+  }
+  
+  return undefined;
+}
+
+// Import hash functions from hash.ts
+import { wad_name_to_hash, wad_name_to_hex } from '../hash';
+
+/**
+ * WAD-specific hash functions that use xxh64 instead of FNV1a
+ */
+
+/**
+ * Converts hash number to hex string - WAD version (16 chars) - matches Python wad.py hash_to_hex
+ * @param hash - Hash value to convert
+ * @returns 16-character lowercase hex string
+ */
+function wad_hash_to_hex(hash: number | bigint): string {
+  if (typeof hash === 'bigint') {
+    return hash.toString(16).padStart(16, '0');
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+/**
+ * Converts hex string to hash number - WAD version - matches Python wad.py hex_to_hash
+ * @param hex - Hex string to convert
+ * @returns Hash value as number
+ */
+function wad_hex_to_hash(hex: string): number {
+  return parseInt(hex, 16);
+}
+
+/**
+ * Converts name or hex string to hash - WAD version - matches Python wad.py name_or_hex_to_hash
+ * @param value - Name string or hex string
+ * @returns Hash value as number
+ */
+async function wad_name_or_hex_to_hash(value: string): Promise<number> {
+  try {
+    return wad_hex_to_hash(value);
+  } catch {
+    const hash = await wad_name_to_hash(value);
+    return Number(hash);
+  }
+}
+
+/**
+ * Converts hash to name using hash tables - matches Python wad.py hex_to_name
+ * @param hashtables - Hash table dictionary
+ * @param table_name - Name of the hash table to use
+ * @param hash - Hash value to look up
+ * @returns Name if found, otherwise the hash value
+ */
+function wad_hex_to_name(hashtables: Record<string, Record<string, string>> | undefined, table_name: string, hash: string): string {
+  return hashtables?.[table_name]?.[hash] || hash;
+}
+
+/**
+ * Convert name to hex string using WAD hash - matches Python wad.py name_to_hex
+ * @param name Name to hash
+ * @returns 16-character lowercase hex string
+ */
+export async function name_to_hex(name: string): Promise<string> {
+  return await wad_name_to_hex(name);
+}
+
+/**
+ * Synchronous version of name_to_hex for WAD - fallback implementation
+ * Note: This is a fallback - prefer the async version for exact Python compatibility
+ * @param name Name to hash
+ * @returns 16-character lowercase hex string
+ */
+export function name_to_hex_sync(name: string): string {
+  // Simple fallback hash for synchronous usage
+  // This won't match Python exactly but provides a consistent hash
+  let hash = 0n;
+  const bytes = new TextEncoder().encode(name.toLowerCase());
+  
+  for (let i = 0; i < bytes.length; i++) {
+    hash = (hash * 31n + BigInt(bytes[i]!)) & 0xFFFFFFFFFFFFFFFFn;
+  }
+  
+  return hash.toString(16).padStart(16, '0');
+}
+
+/**
+ * Compares two Uint8Arrays for equality
+ * @param a - First array
+ * @param b - Second array
+ * @returns True if arrays are equal
+ */
+function arrayEquals(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Enum representing different compression types in WAD files - matches Python wad.py WADCompressionType
  */
 export enum WADCompressionType {
   Raw = 0,
@@ -13,19 +253,22 @@ export enum WADCompressionType {
   ZstdChunked = 4
 }
 
+// Note: Enum serialization is handled by PRFEncoder in index.ts
+
 /**
- * Represents a chunk in a WAD file with compression and metadata
+ * Represents a chunk in a WAD file with compression and metadata - matches Python wad.py WADChunk
+ * Uses snake_case properties to match Python __slots__
  */
 export class WADChunk {
   id?: number;
   hash?: string;
   offset?: number;
-  compressedSize?: number;
-  decompressedSize?: number;
-  compressionType?: WADCompressionType;
+  compressed_size?: number;
+  decompressed_size?: number;
+  compression_type?: WADCompressionType;
   duplicated?: boolean;
-  subchunkStart?: number;
-  subchunkCount?: number;
+  subchunk_start?: number;
+  subchunk_count?: number;
   checksum?: number;
   data?: Uint8Array;
   extension?: string;
@@ -34,12 +277,12 @@ export class WADChunk {
     id?: number,
     hash?: string,
     offset?: number,
-    compressedSize?: number,
-    decompressedSize?: number,
-    compressionType?: WADCompressionType,
+    compressed_size?: number,
+    decompressed_size?: number,
+    compression_type?: WADCompressionType,
     duplicated?: boolean,
-    subchunkStart?: number,
-    subchunkCount?: number,
+    subchunk_start?: number,
+    subchunk_count?: number,
     checksum?: number,
     data?: Uint8Array,
     extension?: string
@@ -47,60 +290,60 @@ export class WADChunk {
     this.id = id;
     this.hash = hash;
     this.offset = offset;
-    this.compressedSize = compressedSize;
-    this.decompressedSize = decompressedSize;
-    this.compressionType = compressionType;
+    this.compressed_size = compressed_size;
+    this.decompressed_size = decompressed_size;
+    this.compression_type = compression_type;
     this.duplicated = duplicated;
-    this.subchunkStart = subchunkStart;
-    this.subchunkCount = subchunkCount;
+    this.subchunk_start = subchunk_start;
+    this.subchunk_count = subchunk_count;
     this.checksum = checksum;
     this.data = data;
     this.extension = extension;
   }
 
   /**
-   * Creates a default WAD chunk with specified parameters
+   * Creates a default WAD chunk with specified parameters - matches Python wad.py WADChunk.default
    */
   static default(options: {
     id?: number;
     hash?: string;
     offset?: number;
-    compressedSize?: number;
-    decompressedSize?: number;
-    compressionType?: WADCompressionType;
+    compressed_size?: number;
+    decompressed_size?: number;
+    compression_type?: WADCompressionType;
     duplicated?: boolean;
-    subchunkStart?: number;
-    subchunkCount?: number;
+    subchunk_start?: number;
+    subchunk_count?: number;
     checksum?: number;
   } = {}): WADChunk {
-    return new WADChunk(
-      options.id ?? 0,
-      options.hash ?? '',
-      options.offset ?? 0,
-      options.compressedSize ?? 0,
-      options.decompressedSize ?? 0,
-      options.compressionType ?? WADCompressionType.Raw,
-      options.duplicated ?? false,
-      options.subchunkStart ?? 0,
-      options.subchunkCount ?? 0,
-      options.checksum ?? 0
-    );
+    const chunk = new WADChunk();
+    chunk.id = options.id ?? 0;
+    chunk.hash = options.hash ?? '';
+    chunk.offset = options.offset ?? 0;
+    chunk.compressed_size = options.compressed_size ?? 0;
+    chunk.decompressed_size = options.decompressed_size ?? 0;
+    chunk.compression_type = options.compression_type ?? WADCompressionType.Raw;
+    chunk.duplicated = options.duplicated ?? false;
+    chunk.subchunk_start = options.subchunk_start ?? 0;
+    chunk.subchunk_count = options.subchunk_count ?? 0;
+    chunk.checksum = options.checksum ?? 0;
+    return chunk;
   }
 
   /**
-   * Frees the data from memory
+   * Frees the data from memory - matches Python wad.py WADChunk.free_data
    */
-  freeData(): void {
+  free_data(): void {
     this.data = undefined;
   }
 
   /**
    * Checks if compression libraries are available for the specified compression type
-   * @param compressionType - The compression type to check
+   * @param compression_type - The compression type to check
    * @returns True if the required library is available
    */
-  isCompressionSupported(compressionType: WADCompressionType): boolean {
-    switch (compressionType) {
+  isCompressionSupported(compression_type: WADCompressionType): boolean {
+    switch (compression_type) {
       case WADCompressionType.Raw:
         return true; // No library needed
       case WADCompressionType.Gzip:
@@ -117,11 +360,11 @@ export class WADChunk {
 
   /**
    * Gets a descriptive message about compression library requirements
-   * @param compressionType - The compression type
+   * @param compression_type - The compression type
    * @returns Human-readable message about library requirements
    */
-  getCompressionRequirements(compressionType: WADCompressionType): string {
-    switch (compressionType) {
+  getCompressionRequirements(compression_type: WADCompressionType): string {
+    switch (compression_type) {
       case WADCompressionType.Raw:
         return 'No additional library required';
       case WADCompressionType.Gzip:
@@ -132,24 +375,24 @@ export class WADChunk {
       case WADCompressionType.ZstdChunked:
         return 'Requires Zstd library: npm install @bokuweb/zstd-wasm';
       default:
-        return `Unknown compression type: ${compressionType}`;
+        return `Unknown compression type: ${compression_type}`;
     }
   }
 
   /**
-   * Reads and decompresses chunk data from the stream
+   * Reads and decompresses chunk data from the stream - matches Python wad.py WADChunk.read_data
    * @param bs - Binary stream to read from
    */
-  readData(bs: BinStream): void {
-    if (this.offset === undefined || this.compressedSize === undefined) {
-      throw new StreamError('Chunk offset and compressed size must be set before reading data', 'readData');
+  read_data(bs: BinStream): void {
+    if (this.offset === undefined || this.compressed_size === undefined) {
+      throw new StreamError('Chunk offset and compressed size must be set before reading data', 'read_data');
     }
 
     try {
       bs.seek(this.offset);
-      const raw = bs.read(this.compressedSize);
+      const raw = bs.read(this.compressed_size);
 
-      switch (this.compressionType) {
+      switch (this.compression_type) {
         case WADCompressionType.Raw:
           this.data = raw;
           break;
@@ -165,7 +408,6 @@ export class WADChunk {
           break;
         case WADCompressionType.Satellite:
           // Satellite compression is not supported - handle gracefully
-          console.warn('Satellite compression is not supported, chunk data will be undefined');
           this.data = undefined;
           break;
         case WADCompressionType.Zstd:
@@ -197,15 +439,15 @@ export class WADChunk {
           break;
         default:
           throw new CompressionError(
-            `Unsupported compression type: ${this.compressionType}`,
-            `Unknown(${this.compressionType})`
+            `Unsupported compression type: ${this.compression_type}`,
+            `Unknown(${this.compression_type})`
           );
       }
 
       // Guess extension if not set and data is available
       if (this.extension === undefined && this.data) {
         try {
-          this.extension = this.guessExtension(this.data);
+          this.extension = guess_extension(this.data);
         } catch (error) {
           // Extension detection failure should not prevent data reading
           console.warn(`Failed to detect extension for chunk: ${error instanceof Error ? error.message : String(error)}`);
@@ -217,69 +459,71 @@ export class WADChunk {
       }
       throw new StreamError(
         `Failed to read chunk data: ${error instanceof Error ? error.message : String(error)}`,
-        'readData'
+        'read_data'
       );
     }
   }
 
   /**
-   * Writes chunk data with compression
+   * Writes chunk data with compression - matches Python wad.py WADChunk.write_data
    * @param bs - Binary stream to write to
-   * @param chunkId - ID of the chunk
-   * @param chunkHash - Hash of the chunk
-   * @param chunkData - Raw data to write
-   * @param previousChunks - Previous chunks for deduplication
+   * @param chunk_id - ID of the chunk
+   * @param chunk_hash - Hash of the chunk
+   * @param chunk_data - Raw data to write
+   * @param options - Options object containing previous_chunks
    */
-  writeData(
+  async write_data(
     bs: BinStream,
-    chunkId: number,
-    chunkHash: string,
-    chunkData: Uint8Array,
-    previousChunks?: WADChunk[]
-  ): void {
-    this.hash = chunkHash;
-    this.extension = this.guessExtension(chunkData);
+    chunk_id: number,
+    chunk_hash: string,
+    chunk_data: Uint8Array,
+    options: { previous_chunks?: WADChunk[] } = {}
+  ): Promise<void> {
+    const { previous_chunks } = options;
+    
+    this.hash = chunk_hash;
+    this.extension = guess_extension(chunk_data);
 
     // Choose compression based on file type
     if (this.extension === 'bnk' || this.extension === 'wpk') {
-      this.data = chunkData;
-      this.compressionType = WADCompressionType.Raw;
+      this.data = chunk_data;
+      this.compression_type = WADCompressionType.Raw;
     } else {
-      this.data = this.compressZstd(chunkData);
-      this.compressionType = WADCompressionType.Zstd;
+      this.data = this.compressZstd(chunk_data);
+      this.compression_type = WADCompressionType.Zstd;
     }
 
-    this.compressedSize = this.data.length;
-    this.decompressedSize = chunkData.length;
-    this.checksum = this.calculateXXH3(this.data);
+    this.compressed_size = this.data.length;
+    this.decompressed_size = chunk_data.length;
+    this.checksum = await this.calculateXXH3(this.data);
 
     // Check for duplicated data
-    if (previousChunks) {
-      let dupedChunk: WADChunk | undefined;
-      let dupedId = -1;
+    if (previous_chunks) {
+      let duped_chunk: WADChunk | undefined;
+      let duped_id = -1;
 
-      for (let i = 0; i < previousChunks.length; i++) {
-        const chunk = previousChunks[i];
+      for (let id = 0; id < previous_chunks.length; id++) {
+        const chunk = previous_chunks[id];
         if (chunk.checksum === this.checksum && 
-            chunk.compressedSize === this.compressedSize && 
-            chunk.decompressedSize === this.decompressedSize) {
-          dupedChunk = chunk;
-          dupedId = i;
+            chunk.compressed_size === this.compressed_size && 
+            chunk.decompressed_size === this.decompressed_size) {
+          duped_chunk = chunk;
+          duped_id = id;
           break;
         }
       }
 
-      if (dupedChunk) {
+      if (duped_chunk) {
         // Mark previous chunk as duplicated if not already
-        if (!dupedChunk.duplicated) {
-          dupedChunk.duplicated = true;
-          bs.seek(272 + dupedId * 32 + 21);
-          bs.writeBool(dupedChunk.duplicated);
+        if (!duped_chunk.duplicated) {
+          duped_chunk.duplicated = true;
+          bs.seek(272 + duped_id * 32 + 21);
+          bs.write_b(duped_chunk.duplicated);
         }
 
         // Mark this chunk as duplicated and copy offset
         this.duplicated = true;
-        this.offset = dupedChunk.offset;
+        this.offset = duped_chunk.offset;
       }
     }
 
@@ -291,39 +535,39 @@ export class WADChunk {
     }
 
     // Write chunk metadata
-    this.id = chunkId;
-    const chunkOffset = 272 + chunkId * 32;
-    bs.seek(chunkOffset);
+    this.id = chunk_id;
+    const chunk_offset = 272 + chunk_id * 32;
+    bs.seek(chunk_offset);
     
-    bs.writeU64(this.nameOrHexToHash(chunkHash));
-    bs.writeU32(
+    bs.write_u64(await wad_name_or_hex_to_hash(chunk_hash));
+    bs.write_u32(
       this.offset!,
-      this.compressedSize,
-      this.decompressedSize
+      this.compressed_size,
+      this.decompressed_size
     );
-    bs.writeU8(this.compressionType);
-    bs.writeBool(this.duplicated || false);
-    bs.writeU16(0); // subchunk_start
-    bs.writeU64(this.checksum);
+    bs.write_u8(this.compression_type);
+    bs.write_b(this.duplicated || false);
+    bs.write_u16(0); // subchunk_start
+    bs.write_u64(this.checksum);
   }
 
   /**
-   * Converts the chunk to a JSON representation (excluding data)
+   * Converts the chunk to a JSON representation (excluding data) - matches Python wad.py WADChunk.__json__
    */
   toJSON(): Record<string, any> {
-    const result: Record<string, any> = {};
+    const slots = [
+      'id', 'hash', 'offset', 'compressed_size', 'decompressed_size', 
+      'compression_type', 'duplicated', 'subchunk_start', 'subchunk_count', 
+      'checksum', 'extension'
+    ];
     
-    if (this.id !== undefined) result.id = this.id;
-    if (this.hash !== undefined) result.hash = this.hash;
-    if (this.offset !== undefined) result.offset = this.offset;
-    if (this.compressedSize !== undefined) result.compressedSize = this.compressedSize;
-    if (this.decompressedSize !== undefined) result.decompressedSize = this.decompressedSize;
-    if (this.compressionType !== undefined) result.compressionType = WADCompressionType[this.compressionType];
-    if (this.duplicated !== undefined) result.duplicated = this.duplicated;
-    if (this.subchunkStart !== undefined) result.subchunkStart = this.subchunkStart;
-    if (this.subchunkCount !== undefined) result.subchunkCount = this.subchunkCount;
-    if (this.checksum !== undefined) result.checksum = this.checksum;
-    if (this.extension !== undefined) result.extension = this.extension;
+    const result: Record<string, any> = {};
+    for (const key of slots) {
+      const value = (this as any)[key];
+      if (value !== undefined) {
+        result[key] = value;
+      }
+    }
     
     return result;
   }
@@ -478,13 +722,13 @@ export class WADChunk {
   }
 
   /**
-   * Calculates XXH3-64 hash
+   * Calculates XXH3-64 hash - matches Python wad.py xxh3_64 usage
    * @param data - Data to hash
-   * @returns Hash value
+   * @returns Hash value as number
    */
-  private calculateXXH3(data: Uint8Array): number {
-    // For now, return a simple hash
-    // In a real implementation, you would use xxhash library
+  private async calculateXXH3(data: Uint8Array): Promise<number> {
+    // For now, use a simple hash until we can properly configure xxhash-wasm
+    // This should be replaced with actual xxh3_64 implementation
     let hash = 0;
     for (let i = 0; i < data.length; i++) {
       hash = ((hash << 5) - hash + data[i]) & 0xffffffff;
@@ -492,178 +736,47 @@ export class WADChunk {
     return hash;
   }
 
-  /**
-   * Converts name or hex string to hash
-   * @param value - Name or hex string
-   * @returns Hash value
-   */
-  private nameOrHexToHash(value: string): number {
-    try {
-      return parseInt(value, 16);
-    } catch {
-      // Simple hash for names - in real implementation use xxhash
-      let hash = 0;
-      const str = value.toLowerCase();
-      for (let i = 0; i < str.length; i++) {
-        hash = ((hash << 5) - hash + str.charCodeAt(i)) & 0xffffffff;
-      }
-      return hash;
-    }
+  // Backward compatibility methods (deprecated - use snake_case versions)
+  readData(bs: BinStream): void {
+    return this.read_data(bs);
   }
 
-  /**
-   * Guesses file extension based on data signature
-   * @param data - File data
-   * @returns Guessed extension
-   */
-  private guessExtension(data: Uint8Array): string | undefined {
-    if (data.length < 4) return undefined;
-
-    // Special case: SKL files have a specific signature at offset 4-8
-    if (data.length >= 8 && 
-        this.arrayEquals(data.slice(4, 8), new Uint8Array([0xc3, 0x4f, 0xfd, 0x22]))) {
-      return 'skl';
-    }
-
-    // Define signature mappings based on Python implementation
-    const signatures: Array<[Uint8Array, string]> = [
-      // Binary signatures
-      [new Uint8Array([0x4F, 0x67, 0x67, 0x53]), 'ogg'], // 'OggS'
-      [new Uint8Array([0x00, 0x01, 0x00, 0x00]), 'ttf'],
-      [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), 'webm'],
-      [new Uint8Array([0x74, 0x72, 0x75, 0x65]), 'ttf'], // 'true'
-      [new Uint8Array([0x4F, 0x54, 0x54, 0x4F, 0x00]), 'otf'], // 'OTTO\0'
-      [new Uint8Array([0x44, 0x44, 0x53, 0x20]), 'dds'], // 'DDS '
-      [new Uint8Array([0x50, 0x52, 0x4F, 0x50]), 'bin'], // 'PROP'
-      [new Uint8Array([0x50, 0x54, 0x43, 0x48]), 'bin'], // 'PTCH'
-      [new Uint8Array([0x42, 0x4B, 0x48, 0x44]), 'bnk'], // 'BKHD'
-      [new Uint8Array([0x33, 0x22, 0x11, 0x00]), 'skn'],
-      [new Uint8Array([0x4F, 0x45, 0x47, 0x4D]), 'mapgeo'], // 'OEGM'
-      [new Uint8Array([0x54, 0x45, 0x58, 0x00]), 'tex'], // 'TEX\0'
-      [new Uint8Array([0x52, 0x57]), 'wad'], // 'RW'
-      [new Uint8Array([0x02, 0x3d, 0x00, 0x28]), 'troybin'], // troybin signature
-      
-      // Lua binary signatures
-      [new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00, 0x01, 0x04, 0x04]), 'luabin'], // '\x1bLuaQ\x00\x01\x04\x04'
-      [new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00, 0x01, 0x04, 0x08]), 'luabin64'], // '\x1bLuaQ\x00\x01\x04\x08'
-    ];
-
-    // Check for r3d2 variants (must be checked before other signatures)
-    if (data.length >= 8) {
-      const r3d2 = new Uint8Array([0x72, 0x33, 0x64, 0x32]); // 'r3d2'
-      if (this.arrayEquals(data.slice(0, 4), r3d2)) {
-        const next4 = data.slice(4, 8);
-        if (this.arrayEquals(next4, new Uint8Array([0x4D, 0x65, 0x73, 0x68]))) return 'scb'; // 'Mesh'
-        if (this.arrayEquals(next4, new Uint8Array([0x61, 0x6E, 0x6D, 0x64]))) return 'anm'; // 'anmd'
-        if (this.arrayEquals(next4, new Uint8Array([0x63, 0x61, 0x6E, 0x6D]))) return 'anm'; // 'canm'
-        if (this.arrayEquals(next4, new Uint8Array([0x73, 0x6B, 0x6C, 0x74]))) return 'skl'; // 'sklt'
-        return 'wpk'; // Default r3d2
-      }
-    }
-
-    // Check binary signatures
-    for (const [signature, extension] of signatures) {
-      if (data.length >= signature.length && 
-          this.arrayEquals(data.slice(0, signature.length), signature)) {
-        return extension;
-      }
-    }
-
-    // Check for text-based formats
-    const textDecoder = new TextDecoder('utf-8', { fatal: false });
-    try {
-      // Use a larger sample for text detection to match Python behavior
-      const sampleSize = Math.min(25, data.length);
-      const text = textDecoder.decode(data.slice(0, sampleSize));
-      
-      // Text-based format detection (order matters - check longer patterns first)
-      if (text.startsWith('PreLoadBuildingBlocks = {')) return 'preload';
-      if (text.startsWith('<!-- Elements -->')) return 'template.html';
-      if (text.startsWith('"use strict";')) return 'min.js';
-      if (text.startsWith('<template ')) return 'template.html';
-      if (text.startsWith('[ObjectBegin]')) return 'sco';
-      if (text.startsWith('<svg')) return 'svg';
-    } catch {
-      // Ignore decode errors for binary data
-    }
-
-    return undefined;
+  async writeData(
+    bs: BinStream,
+    chunkId: number,
+    chunkHash: string,
+    chunkData: Uint8Array,
+    previousChunks?: WADChunk[]
+  ): Promise<void> {
+    return this.write_data(bs, chunkId, chunkHash, chunkData, { previous_chunks: previousChunks });
   }
 
-  /**
-   * Compares two Uint8Arrays for equality
-   */
-  private arrayEquals(a: Uint8Array, b: Uint8Array): boolean {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return false;
-    }
-    return true;
+  freeData(): void {
+    return this.free_data();
   }
+
+  // Backward compatibility properties (deprecated - use snake_case versions)
+  get compressedSize(): number | undefined { return this.compressed_size; }
+  set compressedSize(value: number | undefined) { this.compressed_size = value; }
+
+  get decompressedSize(): number | undefined { return this.decompressed_size; }
+  set decompressedSize(value: number | undefined) { this.decompressed_size = value; }
+
+  get compressionType(): WADCompressionType | undefined { return this.compression_type; }
+  set compressionType(value: WADCompressionType | undefined) { this.compression_type = value; }
+
+  get subchunkStart(): number | undefined { return this.subchunk_start; }
+  set subchunkStart(value: number | undefined) { this.subchunk_start = value; }
+
+  get subchunkCount(): number | undefined { return this.subchunk_count; }
+  set subchunkCount(value: number | undefined) { this.subchunk_count = value; }
 }
 
-/**
- * Hash utility functions for WAD files
- */
-export class WADHashUtils {
-  /**
-   * Converts hash number to hex string
-   */
-  static hashToHex(hash: number): string {
-    return hash.toString(16).padStart(16, '0');
-  }
 
-  /**
-   * Converts hex string to hash number
-   */
-  static hexToHash(hex: string): number {
-    return parseInt(hex, 16);
-  }
-
-  /**
-   * Converts name to hash using simple hash function
-   * In real implementation, use xxhash library
-   */
-  static nameToHash(name: string): number {
-    let hash = 0;
-    const str = name.toLowerCase();
-    for (let i = 0; i < str.length; i++) {
-      hash = ((hash << 5) - hash + str.charCodeAt(i)) & 0xffffffff;
-    }
-    return hash;
-  }
-
-  /**
-   * Converts name to hex string
-   */
-  static nameToHex(name: string): string {
-    return WADHashUtils.hashToHex(WADHashUtils.nameToHash(name));
-  }
-
-  /**
-   * Converts name or hex string to hash
-   */
-  static nameOrHexToHash(value: string): number {
-    // Check if it's a valid hex string
-    if (/^[0-9a-fA-F]+$/.test(value)) {
-      const parsed = parseInt(value, 16);
-      if (!isNaN(parsed)) {
-        return parsed;
-      }
-    }
-    return WADHashUtils.nameToHash(value);
-  }
-
-  /**
-   * Converts hash to name using hash tables
-   */
-  static hexToName(hashtables: Record<string, Record<string, string>> | undefined, tableName: string, hash: string): string {
-    return hashtables?.[tableName]?.[hash] || hash;
-  }
-}
 
 /**
- * Main WAD class for reading and writing WAD archive files
+ * Main WAD class for reading and writing WAD archive files - matches Python wad.py WAD
+ * Uses __slots__ equivalent structure
  */
 export class WAD {
   signature?: string;
@@ -677,39 +790,70 @@ export class WAD {
   }
 
   /**
-   * Creates a BinStream for WAD file operations
+   * JSON representation - matches Python wad.py WAD.__json__
+   */
+  toJSON(): Record<string, any> {
+    const slots = ['signature', 'version', 'chunks'];
+    const result: Record<string, any> = {};
+    
+    for (const key of slots) {
+      const value = (this as any)[key];
+      if (value !== undefined) {
+        result[key] = value;
+      }
+    }
+    
+    return result;
+  }
+
+  /**
+   * Creates a BinStream for WAD file operations - matches Python wad.py WAD.stream
    * @param path - File path (used for error messages)
-   * @param mode - Stream mode ('r' for read, 'w' for write)
-   * @param raw - Raw ArrayBuffer data or boolean flag for empty stream
+   * @param mode - Stream mode ('rb' for read, 'wb' for write)
+   * @param raw - Raw data or boolean flag for empty stream
    * @returns BinStream instance
    */
-  stream(path: string, mode: 'r' | 'w', raw?: ArrayBuffer | boolean): BinStream {
-    try {
-      if (raw !== undefined) {
-        if (raw === true) {
-          // Create empty writable stream
-          if (mode !== 'w') {
-            throw new StreamError('Cannot create empty stream in read mode', 'stream_creation');
+  stream(path: string, mode: 'rb' | 'wb', raw?: ArrayBuffer | Uint8Array | Buffer | boolean): BinStream {
+    if (raw !== undefined) {
+      if (raw === true) {
+        // Create empty writable stream - matches Python BinStream(BytesIO())
+        return new BinStream(undefined, true);
+      } else {
+        // Convert input to ArrayBuffer for streaming
+        let arrayBuffer: ArrayBuffer;
+        if (raw instanceof ArrayBuffer) {
+          arrayBuffer = raw;
+        } else if (raw instanceof Uint8Array) {
+          if (raw.buffer instanceof ArrayBuffer) {
+            arrayBuffer = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+          } else {
+            // Handle SharedArrayBuffer case by creating a new ArrayBuffer
+            const newBuffer = new ArrayBuffer(raw.byteLength);
+            new Uint8Array(newBuffer).set(raw);
+            arrayBuffer = newBuffer;
           }
-          return new BinStream(undefined, true);
-        } else if (raw instanceof ArrayBuffer) {
-          // Use provided ArrayBuffer
-          if (mode === 'r' && raw.byteLength === 0) {
-            throw new StreamError('Cannot read from empty ArrayBuffer', 'stream_creation');
+        } else if (this.isBuffer(raw)) {
+          // Node.js Buffer support
+          const buffer = raw as Buffer;
+          if (buffer.buffer instanceof ArrayBuffer) {
+            arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+          } else {
+            // Handle SharedArrayBuffer case by creating a new ArrayBuffer
+            const newBuffer = new ArrayBuffer(buffer.byteLength);
+            new Uint8Array(newBuffer).set(new Uint8Array(buffer));
+            arrayBuffer = newBuffer;
           }
-          return new BinStream(raw, mode === 'w');
+        } else {
+          throw new Error('Unsupported data type. Expected ArrayBuffer, Uint8Array, or Buffer.');
         }
+        
+        return new BinStream(arrayBuffer, mode === 'wb');
       }
-      
-      // For file path, we would need Node.js fs module
-      // For now, throw an error as we're focusing on raw buffer operations
-      throw new StreamError('File path operations not implemented. Use raw ArrayBuffer instead.', 'stream_creation');
-    } catch (error) {
-      if (error instanceof StreamError) {
-        throw error;
-      }
-      throw new StreamError(`Failed to create stream: ${error instanceof Error ? error.message : String(error)}`, 'stream_creation');
     }
+    
+    // For file path operations, we would need Node.js fs module
+    // For now, throw an error as we're focusing on raw buffer operations
+    throw new Error('File path operations not implemented. Use raw data instead.');
   }
 
   /**
@@ -726,128 +870,93 @@ export class WAD {
   }
 
   /**
-   * Reads a WAD file from raw data
+   * Reads a WAD file from raw data - matches Python wad.py WAD.read
    * @param path - File path (used for error messages)
    * @param raw - Raw binary data as ArrayBuffer, Uint8Array, or Buffer
    */
   read(path: string, raw?: ArrayBuffer | Uint8Array | Buffer): void {
-    if (!raw) {
-      throw new Error('Raw data is required for reading WAD files');
-    }
-
-    // Convert input to ArrayBuffer for streaming
-    let arrayBuffer: ArrayBuffer;
-    if (raw instanceof ArrayBuffer) {
-      arrayBuffer = raw;
-    } else if (raw instanceof Uint8Array) {
-      if (raw.buffer instanceof ArrayBuffer) {
-        arrayBuffer = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
-      } else {
-        // Handle SharedArrayBuffer case by creating a new ArrayBuffer
-        const newBuffer = new ArrayBuffer(raw.byteLength);
-        new Uint8Array(newBuffer).set(raw);
-        arrayBuffer = newBuffer;
-      }
-    } else if (this.isBuffer(raw)) {
-      // Node.js Buffer support
-      const buffer = raw as Buffer;
-      if (buffer.buffer instanceof ArrayBuffer) {
-        arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-      } else {
-        // Handle SharedArrayBuffer case by creating a new ArrayBuffer
-        const newBuffer = new ArrayBuffer(buffer.byteLength);
-        new Uint8Array(newBuffer).set(new Uint8Array(buffer));
-        arrayBuffer = newBuffer;
-      }
-    } else {
-      throw new Error('Unsupported data type. Expected ArrayBuffer, Uint8Array, or Buffer.');
-    }
-
-    const bs = this.stream(path, 'r', arrayBuffer);
+    const bs = this.stream(path, 'rb', raw);
 
     // Read header
-    this.signature = bs.readString(2, 'utf-8');
+    this.signature = bs.read_s(2)[0];
     if (this.signature !== 'RW') {
-      throw new WrongFileSignatureError(
-        'RW'.charCodeAt(0) | ('RW'.charCodeAt(1) << 8),
-        this.signature.charCodeAt(0) | (this.signature.charCodeAt(1) << 8)
-      );
+      throw new WrongFileSignatureError('WAD', path, this.signature);
     }
 
-    const [major, minor] = bs.readU8(2) as number[];
+    const [major, minor] = bs.read_u8(2);
     this.version = parseFloat(`${major}.${minor}`);
     
     if (major > 3) {
-      throw new UnsupportedFileVersionError(`${major}.${minor}`);
+      throw new UnsupportedFileVersionError('WAD', path, this.version);
     }
 
-    let wadChecksum = 0;
+    let wad_checksum = 0;
     if (major === 2) {
-      const ecdsaLen = bs.readU8() as number;
-      bs.skip(83); // padding
-      wadChecksum = bs.readU64() as number;
+      const ecdsa_len = bs.read_u8()[0];
+      bs.pad(83);
+      wad_checksum = bs.read_u64()[0];
     } else if (major === 3) {
-      bs.skip(256); // padding
-      wadChecksum = bs.readU64() as number;
+      bs.pad(256);
+      wad_checksum = bs.read_u64()[0];
     }
 
     if (major === 1 || major === 2) {
-      const [tocStartOffset, tocFileEntrySize] = bs.readU16(2) as number[];
+      const [toc_start_offset, toc_file_entry_size] = bs.read_u16(2);
     }
 
     // Read chunks
-    const chunkCount = bs.readU32() as number;
+    const chunk_count = bs.read_u32()[0];
     this.chunks = [];
     
-    for (let chunkId = 0; chunkId < chunkCount; chunkId++) {
+    for (let chunk_id = 0; chunk_id < chunk_count; chunk_id++) {
       const chunk = new WADChunk();
-      chunk.id = chunkId;
-      chunk.hash = WADHashUtils.hashToHex(bs.readU64() as number);
+      chunk.id = chunk_id;
+      chunk.hash = wad_hash_to_hex(bs.read_u64()[0]);
       
-      const [offset, compressedSize, decompressedSize] = bs.readU32(3) as number[];
+      const [offset, compressed_size, decompressed_size] = bs.read_u32(3);
       chunk.offset = offset;
-      chunk.compressedSize = compressedSize;
-      chunk.decompressedSize = decompressedSize;
+      chunk.compressed_size = compressed_size;
+      chunk.decompressed_size = decompressed_size;
       
-      const compressionByte = bs.readU8() as number;
-      chunk.compressionType = (compressionByte & 15) as WADCompressionType;
-      chunk.duplicated = bs.readBool() as boolean;
-      chunk.subchunkStart = bs.readU16() as number;
-      chunk.subchunkCount = compressionByte >> 4;
-      chunk.checksum = major >= 2 ? (bs.readU64() as number) : 0;
+      const compression_byte = bs.read_u8()[0];
+      chunk.compression_type = (compression_byte & 15) as WADCompressionType;
+      chunk.duplicated = bs.read_b()[0];
+      chunk.subchunk_start = bs.read_u16()[0];
+      chunk.subchunk_count = compression_byte >> 4;
+      chunk.checksum = major >= 2 ? bs.read_u64()[0] : 0;
       
       this.chunks.push(chunk);
     }
   }
 
   /**
-   * Writes the WAD data to binary format
+   * Writes the WAD data to binary format - matches Python wad.py WAD.write
    * @param path - File path (used for error messages)
    * @param raw - If true, returns ArrayBuffer; if false, returns void
    * @returns ArrayBuffer if raw is true, void otherwise
    */
-  write(path: string, raw?: boolean): ArrayBuffer | void {
-    const bs = this.stream(path, 'w', true);
+  async write(path: string, raw?: boolean): Promise<ArrayBuffer | void> {
+    const bs = this.stream(path, 'wb', true);
 
     // Write header
-    bs.writeString('RW', 2, 'utf-8'); // signature
-    bs.writeU8(3, 3); // version 3.3
+    bs.write_s('RW'); // signature
+    bs.write_u8(3, 3); // version 3.3
     bs.writeBytes(new Uint8Array(256)); // padding (256 zero bytes)
-    bs.writeU64(0); // wad checksum (placeholder)
-    bs.writeU32(this.chunks.length);
+    bs.write_u64(0); // wad checksum (placeholder)
+    bs.write_u32(this.chunks.length);
 
     // Write chunks metadata
     for (const chunk of this.chunks) {
-      bs.writeU64(WADHashUtils.nameOrHexToHash(chunk.hash || ''));
-      bs.writeU32(
+      bs.write_u64(await wad_name_or_hex_to_hash(chunk.hash || ''));
+      bs.write_u32(
         chunk.offset || 0,
-        chunk.compressedSize || 0,
-        chunk.decompressedSize || 0
+        chunk.compressed_size || 0,
+        chunk.decompressed_size || 0
       );
-      bs.writeU8(chunk.compressionType || WADCompressionType.Raw);
-      bs.writeBool(chunk.duplicated || false);
-      bs.writeU16(chunk.subchunkStart || 0);
-      bs.writeU64(chunk.checksum || 0);
+      bs.write_u8(chunk.compression_type || WADCompressionType.Raw);
+      bs.write_b(chunk.duplicated || false);
+      bs.write_u16(chunk.subchunk_start || 0);
+      bs.write_u64(chunk.checksum || 0);
     }
 
     if (raw) {
@@ -857,143 +966,24 @@ export class WAD {
     return undefined;
   }
 
-  /**
-   * Extracts a chunk's data by reading and decompressing it
-   * @param chunkIndex - Index of the chunk to extract
-   * @param bs - Binary stream to read from (optional, for when reading from file)
-   * @returns Decompressed chunk data
-   */
-  extractChunk(chunkIndex: number, bs?: BinStream): Uint8Array | undefined {
-    if (chunkIndex < 0 || chunkIndex >= this.chunks.length) {
-      throw new Error(`Chunk index ${chunkIndex} out of range`);
-    }
 
-    const chunk = this.chunks[chunkIndex];
-    
-    if (chunk.data) {
-      return chunk.data;
-    }
-
-    if (bs) {
-      chunk.readData(bs);
-      return chunk.data;
-    }
-
-    throw new Error('No binary stream provided and chunk data not loaded');
-  }
 
   /**
-   * Extracts a chunk's data by hash
-   * @param hash - Hash of the chunk to extract
-   * @param bs - Binary stream to read from (optional)
-   * @returns Decompressed chunk data
-   */
-  extractChunkByHash(hash: string, bs?: BinStream): Uint8Array | undefined {
-    const chunkIndex = this.chunks.findIndex(chunk => chunk.hash === hash);
-    if (chunkIndex === -1) {
-      throw new Error(`Chunk with hash ${hash} not found`);
-    }
-    
-    return this.extractChunk(chunkIndex, bs);
-  }
-
-  /**
-   * Adds a new chunk to the archive
-   * @param hash - Hash identifier for the chunk
-   * @param data - Raw data to add
-   * @param extension - Optional file extension
-   * @returns The created chunk
-   */
-  addChunk(hash: string, data: Uint8Array, extension?: string): WADChunk {
-    const chunk = new WADChunk();
-    chunk.id = this.chunks.length;
-    chunk.hash = hash;
-    chunk.extension = extension;
-    
-    // Set up data and compression
-    if (extension === 'bnk' || extension === 'wpk') {
-      chunk.data = data;
-      chunk.compressionType = WADCompressionType.Raw;
-    } else {
-      // For now, store as raw since we don't have compression libraries
-      chunk.data = data;
-      chunk.compressionType = WADCompressionType.Raw;
-    }
-    
-    chunk.compressedSize = chunk.data.length;
-    chunk.decompressedSize = data.length;
-    chunk.duplicated = false;
-    chunk.subchunkStart = 0;
-    chunk.subchunkCount = 0;
-    chunk.checksum = this.calculateSimpleChecksum(chunk.data);
-    
-    this.chunks.push(chunk);
-    return chunk;
-  }
-
-  /**
-   * Removes a chunk by index
-   * @param chunkIndex - Index of the chunk to remove
-   */
-  removeChunk(chunkIndex: number): void {
-    if (chunkIndex < 0 || chunkIndex >= this.chunks.length) {
-      throw new Error(`Chunk index ${chunkIndex} out of range`);
-    }
-    
-    this.chunks.splice(chunkIndex, 1);
-    
-    // Update chunk IDs
-    for (let i = 0; i < this.chunks.length; i++) {
-      this.chunks[i].id = i;
-    }
-  }
-
-  /**
-   * Removes a chunk by hash
-   * @param hash - Hash of the chunk to remove
-   */
-  removeChunkByHash(hash: string): void {
-    const chunkIndex = this.chunks.findIndex(chunk => chunk.hash === hash);
-    if (chunkIndex === -1) {
-      throw new Error(`Chunk with hash ${hash} not found`);
-    }
-    
-    this.removeChunk(chunkIndex);
-  }
-
-  /**
-   * Finds a chunk by hash
-   * @param hash - Hash to search for
-   * @returns The chunk if found, undefined otherwise
-   */
-  findChunk(hash: string): WADChunk | undefined {
-    return this.chunks.find(chunk => chunk.hash === hash);
-  }
-
-  /**
-   * Gets all chunk hashes
-   * @returns Array of chunk hashes
-   */
-  getChunkHashes(): string[] {
-    return this.chunks.map(chunk => chunk.hash || '');
-  }
-
-  /**
-   * Converts hash values to names using hash tables
+   * Converts hash values to names using hash tables - matches Python wad.py WAD.un_hash
    * @param hashtables - Hash tables for converting hashes to names
    */
-  unHash(hashtables?: Record<string, Record<string, string>>): void {
+  un_hash(hashtables?: Record<string, Record<string, string>>): void {
     if (!hashtables) {
       return;
     }
 
     for (const chunk of this.chunks) {
       if (chunk.hash) {
-        chunk.hash = WADHashUtils.hexToName(hashtables, 'hashes.game.txt', chunk.hash);
+        chunk.hash = wad_hex_to_name(hashtables, 'hashes.game.txt', chunk.hash);
         
         // If the hash now contains a dot and extension is not set, parse extension
         if (chunk.hash.includes('.') && chunk.extension === undefined) {
-          chunk.extension = this.parseExtension(chunk.hash);
+          chunk.extension = parse_extension(chunk.hash);
         }
       }
     }
@@ -1002,45 +992,10 @@ export class WAD {
     this.chunks.sort((a, b) => (a.hash || '').localeCompare(b.hash || ''));
   }
 
-  /**
-   * Converts the WAD to a JSON representation
-   */
-  toJSON(): Record<string, any> {
-    return {
-      signature: this.signature,
-      version: this.version,
-      chunks: this.chunks.map(chunk => chunk.toJSON())
-    };
+  // Backward compatibility methods (deprecated - use snake_case versions)
+  unHash(hashtables?: Record<string, Record<string, string>>): void {
+    return this.un_hash(hashtables);
   }
 
-  /**
-   * Calculates a simple checksum for data
-   * @param data - Data to checksum
-   * @returns Checksum value
-   */
-  private calculateSimpleChecksum(data: Uint8Array): number {
-    let checksum = 0;
-    for (let i = 0; i < data.length; i++) {
-      checksum = ((checksum << 5) - checksum + data[i]) & 0xffffffff;
-    }
-    return checksum;
-  }
 
-  /**
-   * Parses file extension from path
-   * @param path - File path
-   * @returns File extension or undefined
-   */
-  private parseExtension(path: string): string | undefined {
-    if (path.endsWith('.wad.client')) {
-      return 'wad';
-    }
-    
-    const lastDot = path.lastIndexOf('.');
-    if (lastDot === -1) {
-      return undefined;
-    }
-    
-    return path.substring(lastDot + 1);
-  }
 }

@@ -143,7 +143,7 @@ export class SKL {
       this.version = version;
       
       if (version !== 0) {
-        throw new UnsupportedFileVersionError(version.toString());
+        throw new UnsupportedFileVersionError('SKL', path, version);
       }
 
       // Unknown flags
@@ -212,12 +212,12 @@ export class SKL {
       // Legacy SKL format
       this.signature = bs.readString(8) as string;
       if (this.signature !== 'r3d2sklt') {
-        throw new WrongFileSignatureError('r3d2sklt', this.signature);
+        throw new WrongFileSignatureError('SKL', path, this.signature);
       }
 
       this.version = bs.readU32() as number;
       if (![1, 2].includes(this.version)) {
-        throw new UnsupportedFileVersionError(this.version.toString());
+        throw new UnsupportedFileVersionError('SKL', path, this.version);
       }
 
       // Skeleton id
