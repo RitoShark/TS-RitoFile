@@ -1,0 +1,105 @@
+{
+  "signature": "0x112233",
+  "version": 1.1,
+  "submeshes": [
+    {
+      "name": "TestMesh",
+      "bin_hash": "d2fd69dc",
+      "vertex_start": 0,
+      "vertex_count": 3,
+      "index_start": 0,
+      "index_count": 3
+    }
+  ],
+  "indices": [
+    0,
+    1,
+    2
+  ],
+  "vertices": [
+    {
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "influences": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "weights": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "uv": [
+        0,
+        0
+      ]
+    },
+    {
+      "position": [
+        1,
+        0,
+        0
+      ],
+      "influences": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "weights": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "uv": [
+        0.5,
+        0
+      ]
+    },
+    {
+      "position": [
+        2,
+        0,
+        0
+      ],
+      "influences": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "weights": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "uv": [
+        1,
+        0
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "sco_content": "[ObjectBegin]\nName= PythonTest\nCentralPoint= 1.0000 2.0000 3.0000\nPivotPoint= 0.5000 1.5000 2.5000\nVerts= 3\n0.0000 0.0000 0.0000\n1.0000 0.0000 0.0000\n0.0000 1.0000 0.0000\nFaces= 1\n3\t     0     1     2\t        TestMaterial\t0.000000000000 0.000000000000 1.000000000000 0.000000000000 0.500000000000 1.000000000000\n[ObjectEnd]",
+  "parsed_sco": {
+    "name": "PythonTest",
+    "central": [
+      1.0,
+      2.0,
+      3.0
+    ],
+    "pivot": [
+      0.5,
+      1.5,
+      2.5
+    ],
+    "vertices_count": 3,
+    "indices_count": 3,
+    "material": "TestMaterial"
+  }
+}

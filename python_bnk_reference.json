@@ -1,0 +1,36 @@
+{
+  "bkhd": {
+    "version": 134,
+    "id": 0,
+    "unk": "3e5d701700000000fa000000000000000000000000000000"
+  },
+  "didx": {
+    "wems": [
+      {
+        "id": 12345,
+        "offset": 0,
+        "size": 1024
+      }
+    ]
+  },
+  "data": {
+    "start_offset": 100
+  },
+  "hirc": {
+    "objects": [
+      {
+        "id": 67890,
+        "type": 2,
+        "size": 32,
+        "data": "<pyritofile.bnk.BNKObjectData object at 0x0000017DD3777C10>"
+      },
+      {
+        "id": 11111,
+        "type": 4,
+        "size": 16,
+        "data": "<pyritofile.bnk.BNKObjectData object at 0x0000017DD3CB8710>"
+      }
+    ]
+  },
+  "unknown_sections": []
+}

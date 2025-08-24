@@ -1,0 +1,21 @@
+{
+  "Action": 3,
+  "ActorMixer": 7,
+  "Attenuation": 14,
+  "AudioBus": 8,
+  "AuxiliaryBus": 19,
+  "BlendContainer": 9,
+  "DialogueEvent": 15,
+  "Effect": 18,
+  "Event": 4,
+  "MotionBus": 16,
+  "MotionFX": 17,
+  "MusicPlaylistContainer": 13,
+  "MusicSegment": 10,
+  "MusicSwitchContainer": 12,
+  "MusicTrack": 11,
+  "RandomOrSequenceContainer": 5,
+  "Settings": 1,
+  "Sound": 2,
+  "SwitchContainer": 6
+}

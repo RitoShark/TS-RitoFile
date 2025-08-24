@@ -1,0 +1,74 @@
+{
+  "bkhd": {
+    "version": 134,
+    "id": 0,
+    "unk": {
+      "type": "Buffer",
+      "data": [
+        62,
+        93,
+        112,
+        23,
+        0,
+        0,
+        0,
+        0,
+        250,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "didx": {
+    "wems": [
+      {
+        "id": 12345,
+        "offset": 0,
+        "size": 1024
+      }
+    ]
+  },
+  "data": {
+    "startOffset": 100
+  },
+  "hirc": {
+    "objects": [
+      {
+        "id": 67890,
+        "type": 2,
+        "size": 32,
+        "data": {
+          "streamType": 1,
+          "wemId": 12345,
+          "sourceId": 54321,
+          "objectId": 98765
+        }
+      },
+      {
+        "id": 11111,
+        "type": 4,
+        "size": 16,
+        "data": {
+          "actionIds": [
+            22222,
+            33333
+          ]
+        }
+      }
+    ]
+  },
+  "unknownSections": []
+}

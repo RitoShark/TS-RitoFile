@@ -1,0 +1,14 @@
+{
+  "entries": {
+    "12345": "Hello World",
+    "67890": "Test String",
+    "abcdef": "Another Entry",
+    "test_key": "Test Value",
+    "unicode_test": "Unicode: éñ中文🎮"
+  },
+  "version": 5,
+  "hash_bits": 38,
+  "has_trenc": false,
+  "count": 0,
+  "hashtable": {}
+}

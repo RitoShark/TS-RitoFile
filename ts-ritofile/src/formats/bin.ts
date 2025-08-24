@@ -1,0 +1,787 @@
+/**
+ * BIN format implementation - 1:1 port of Python pyritofile BIN module
+ * Handles League of Legends binary property files
+ */
+
+import { BinStream } from '../stream/bin-stream';
+import { JsonSerializable } from '../core/json-encoder';
+import { Vector } from '../structures/vector';
+import { Matrix4 } from '../structures/matrix4';
+import {
+  hash_to_hex,
+  hex_to_hash,
+  name_to_hash,
+  name_to_hex,
+  name_or_hex_to_hash,
+  hex_to_name
+} from '../hash/hash-utils';
+
+export function hashToHex(hash: number): string {
+  return hash_to_hex(hash);
+}
+
+export function hexToHash(hex: string): number {
+  return hex_to_hash(hex);
+}
+
+export function nameToHash(name: string): number {
+  return name_to_hash(name);
+}
+
+export function hexToName(hashtables: Record<string, Record<string, string>>, tableName: string, hash: string): string {
+  return hex_to_name(hashtables, tableName, hash);
+}
+
+export function nameToHex(name: string): string {
+  return name_to_hex(name);
+}
+
+export function nameOrHexToHash(value: string): number {
+  return name_or_hex_to_hash(value);
+}
+
+export enum BINType {
+  // basic types
+  Empty = 0,
+  Bool = 1,
+  I8 = 2,
+  U8 = 3,
+  I16 = 4,
+  U16 = 5,
+  I32 = 6,
+  U32 = 7,
+  I64 = 8,
+  U64 = 9,
+  F32 = 10,
+  Vec2 = 11,
+  Vec3 = 12,
+  Vec4 = 13,
+  Mtx4 = 14,
+  RGBA = 15,
+  String = 16,
+  Hash = 17,
+  File = 18,
+  // complex types
+  List = 128,
+  List2 = 129,
+  Pointer = 130,
+  Embed = 131,
+  Link = 132,
+  Option = 133,
+  Map = 134,
+  Flag = 135
+}
+
+export class BINHelper {
+  public static legacyRead: boolean = false;
+
+  public static fixType(binType: number): BINType {
+    if (BINHelper.legacyRead) {
+      if (binType >= 129) {
+        binType += 1;
+      }
+    }
+    return binType as BINType;
+  }
+
+  public static findItem<T>(options: {
+    items?: T[];
+    compareFunc?: (item: T) => boolean;
+    returnFunc?: (item: T) => any;
+  }): T | any | null {
+    const { items = [], compareFunc, returnFunc } = options;
+
+    if (compareFunc && items.length > 0) {
+      for (const item of items) {
+        if (compareFunc(item)) {
+          if (returnFunc) {
+            return returnFunc(item);
+          } else {
+            return item;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // Read value functions
+  private static readValueDict: Record<BINType, (bs: BinStream) => any> = {
+    [BINType.Empty]: (bs: BinStream) => bs.read_u16(3),
+    [BINType.Bool]: (bs: BinStream) => bs.read_b()[0],
+    [BINType.I8]: (bs: BinStream) => bs.read_i8()[0],
+    [BINType.U8]: (bs: BinStream) => bs.read_u8()[0],
+    [BINType.I16]: (bs: BinStream) => bs.read_i16()[0],
+    [BINType.U16]: (bs: BinStream) => bs.read_u16()[0],
+    [BINType.I32]: (bs: BinStream) => bs.read_i32()[0],
+    [BINType.U32]: (bs: BinStream) => bs.read_u32()[0],
+    [BINType.I64]: (bs: BinStream) => bs.read_i64()[0],
+    [BINType.U64]: (bs: BinStream) => bs.read_u64()[0],
+    [BINType.F32]: (bs: BinStream) => bs.read_f32()[0],
+    [BINType.Vec2]: (bs: BinStream) => bs.read_vec2()[0],
+    [BINType.Vec3]: (bs: BinStream) => bs.read_vec3()[0],
+    [BINType.Vec4]: (bs: BinStream) => bs.read_vec4()[0],
+    [BINType.Mtx4]: (bs: BinStream) => bs.read_mtx4()[0],
+    [BINType.RGBA]: (bs: BinStream) => bs.read_u8(4),
+    [BINType.String]: (bs: BinStream) => bs.read_s_sized16('utf-8')[0],
+    [BINType.Hash]: (bs: BinStream) => hash_to_hex(bs.read_u32()[0]),
+    [BINType.File]: (bs: BinStream) => bs.read_u64()[0],
+    [BINType.Pointer]: (bs: BinStream) => BINHelper.readPointerOrEmbed(bs, new BINField({ type: BINType.Pointer })),
+    [BINType.Embed]: (bs: BinStream) => BINHelper.readPointerOrEmbed(bs, new BINField({ type: BINType.Embed })),
+    [BINType.Link]: (bs: BinStream) => hash_to_hex(bs.read_u32()[0]),
+    [BINType.Flag]: (bs: BinStream) => bs.read_u8()[0],
+    [BINType.List]: () => { throw new Error('List should be handled by readListOrList2'); },
+    [BINType.List2]: () => { throw new Error('List2 should be handled by readListOrList2'); },
+    [BINType.Option]: () => { throw new Error('Option should be handled by readOption'); },
+    [BINType.Map]: () => { throw new Error('Map should be handled by readMap'); }
+  };
+
+  public static readValue(bs: BinStream, valueType: BINType): any {
+    return BINHelper.readValueDict[valueType](bs);
+  }
+
+  public static readBasic(bs: BinStream, field: BINField): BINField {
+    field.data = BINHelper.readValue(bs, field.type!);
+    return field;
+  }
+
+  public static readListOrList2(bs: BinStream, field: BINField): BINField {
+    field.valueType = BINHelper.fixType(bs.read_u8()[0]);
+    bs.pad(4); // size
+    const count = bs.read_u32()[0];
+    field.data = [];
+    for (let i = 0; i < count; i++) {
+      field.data.push(BINHelper.readValue(bs, field.valueType));
+    }
+    return field;
+  }
+
+  public static readPointerOrEmbed(bs: BinStream, field: BINField): BINField {
+    field.hashType = hash_to_hex(bs.read_u32()[0]);
+    if (field.hashType !== '00000000') {
+      bs.pad(4); // size
+      const count = bs.read_u16()[0];
+      field.data = [];
+      for (let i = 0; i < count; i++) {
+        field.data.push(BINHelper.readField(bs));
+      }
+    } else {
+      field.data = null;
+    }
+    return field;
+  }
+
+  public static readOption(bs: BinStream, field: BINField): BINField {
+    field.valueType = BINHelper.fixType(bs.read_u8()[0]);
+    const count = bs.read_u8()[0];
+    if (count !== 0) {
+      field.data = BINHelper.readValue(bs, field.valueType);
+    } else {
+      field.data = null;
+    }
+    return field;
+  }
+
+  public static readMap(bs: BinStream, field: BINField): BINField {
+    field.keyType = BINHelper.fixType(bs.read_u8()[0]);
+    field.valueType = BINHelper.fixType(bs.read_u8()[0]);
+    bs.pad(4); // size
+    const count = bs.read_u32()[0];
+
+    // Use list of key-value pairs (not dictionary) to preserve duplicates
+    field.data = [];
+    for (let i = 0; i < count; i++) {
+      const key = BINHelper.readValue(bs, field.keyType);
+      const value = BINHelper.readValue(bs, field.valueType);
+      field.data.push([key, value]);
+    }
+
+    return field;
+  }
+
+  // Read field dispatch table
+  private static readFieldDict: Record<BINType, (bs: BinStream, field: BINField) => BINField> = {
+    [BINType.Empty]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Bool]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.I8]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.U8]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.I16]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.U16]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.I32]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.U32]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.I64]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.U64]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.F32]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Vec2]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Vec3]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Vec4]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Mtx4]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.RGBA]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.String]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Hash]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.File]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Link]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.Flag]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.List]: (bs, field) => BINHelper.readListOrList2(bs, field),
+    [BINType.List2]: (bs, field) => BINHelper.readListOrList2(bs, field),
+    [BINType.Pointer]: (bs, field) => BINHelper.readPointerOrEmbed(bs, field),
+    [BINType.Embed]: (bs, field) => BINHelper.readPointerOrEmbed(bs, field),
+    [BINType.Option]: (bs, field) => BINHelper.readOption(bs, field),
+    [BINType.Map]: (bs, field) => BINHelper.readMap(bs, field)
+  };
+
+  public static readField(bs: BinStream): BINField {
+    const field = new BINField({
+      hash: hash_to_hex(bs.read_u32()[0]),
+      type: BINHelper.fixType(bs.read_u8()[0])
+    });
+    return BINHelper.readFieldDict[field.type!](bs, field);
+  }
+
+  // Write value functions
+  private static writeValueDict: Record<BINType, (bs: BinStream, value: any) => [null, number]> = {
+    [BINType.Empty]: (bs: BinStream, value: any) => { bs.write_u16(...value); return [null, 0]; },
+    [BINType.Bool]: (bs: BinStream, value: any) => { bs.write_b(value); return [null, 1]; },
+    [BINType.I8]: (bs: BinStream, value: any) => { bs.write_i8(value); return [null, 1]; },
+    [BINType.U8]: (bs: BinStream, value: any) => { bs.write_u8(value); return [null, 1]; },
+    [BINType.I16]: (bs: BinStream, value: any) => { bs.write_i16(value); return [null, 2]; },
+    [BINType.U16]: (bs: BinStream, value: any) => { bs.write_u16(value); return [null, 2]; },
+    [BINType.I32]: (bs: BinStream, value: any) => { bs.write_i32(value); return [null, 4]; },
+    [BINType.U32]: (bs: BinStream, value: any) => { bs.write_u32(value); return [null, 4]; },
+    [BINType.I64]: (bs: BinStream, value: any) => { bs.write_i64(value); return [null, 8]; },
+    [BINType.U64]: (bs: BinStream, value: any) => { bs.write_u64(value); return [null, 8]; },
+    [BINType.F32]: (bs: BinStream, value: any) => { bs.write_f32(value); return [null, 4]; },
+    [BINType.Vec2]: (bs: BinStream, value: any) => { bs.write_vec2(value); return [null, 8]; },
+    [BINType.Vec3]: (bs: BinStream, value: any) => { bs.write_vec3(value); return [null, 12]; },
+    [BINType.Vec4]: (bs: BinStream, value: any) => { bs.write_vec4(value); return [null, 16]; },
+    [BINType.Mtx4]: (bs: BinStream, value: any) => { bs.write_mtx4(value); return [null, 64]; },
+    [BINType.RGBA]: (bs: BinStream, value: any) => { bs.write_u8(...value); return [null, 4]; },
+    [BINType.String]: (bs: BinStream, value: any) => {
+      bs.write_s_sized16(value, 'utf-8');
+      return [null, Buffer.from(value, 'utf-8').length + 2];
+    },
+    [BINType.Hash]: (bs: BinStream, value: any) => { bs.write_u32(nameOrHexToHash(value)); return [null, 4]; },
+    [BINType.File]: (bs: BinStream, value: any) => { bs.write_u64(value); return [null, 8]; },
+    [BINType.Pointer]: (bs: BinStream, value: any) => BINHelper.writePointerOrEmbed(bs, value),
+    [BINType.Embed]: (bs: BinStream, value: any) => BINHelper.writePointerOrEmbed(bs, value),
+    [BINType.Link]: (bs: BinStream, value: any) => { bs.write_u32(nameOrHexToHash(value)); return [null, 4]; },
+    [BINType.Flag]: (bs: BinStream, value: any) => { bs.write_u8(value); return [null, 1]; },
+    [BINType.List]: () => { throw new Error('List should be handled by writeListOrList2'); },
+    [BINType.List2]: () => { throw new Error('List2 should be handled by writeListOrList2'); },
+    [BINType.Option]: () => { throw new Error('Option should be handled by writeOption'); },
+    [BINType.Map]: () => { throw new Error('Map should be handled by writeMap'); }
+  };
+
+  public static writeValue(bs: BinStream, value: any, valueType: BINType, headerSize: boolean): number {
+    const size = BINHelper.writeValueDict[valueType](bs, value)[1];
+    return headerSize ? size + 5 : size;
+  }
+
+  public static writeBasic(bs: BinStream, field: BINField): [null, number] {
+    return [null, BINHelper.writeValue(bs, field.data, field.type!, false)];
+  }
+
+  public static writeListOrList2(bs: BinStream, field: BINField): [null, number] {
+    let size = 0;
+    bs.write_u8(field.valueType!);
+
+    const returnOffset = bs.tell();
+    bs.write_u32(0); // values size placeholder
+    size += 1 + 4;
+
+    let contentSize = 4;
+    bs.write_u32(field.data.length);
+    for (const value of field.data) {
+      contentSize += BINHelper.writeValue(bs, value, field.valueType!, false);
+    }
+    (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
+    (bs as any).sizeOffsets.push([returnOffset, contentSize]);
+
+    size += contentSize;
+    return [null, size];
+  }
+
+  public static writePointerOrEmbed(bs: BinStream, field: BINField): [null, number] {
+    let size = 0;
+    if (field.hashType === '00000000') {
+      bs.write_u32(0);
+      size += 4;
+    } else {
+      bs.write_u32(nameOrHexToHash(field.hashType!));
+      size += 4;
+
+      const returnOffset = bs.tell();
+      bs.write_u32(0); // size placeholder
+      size += 4;
+
+      let contentSize = 2;
+      bs.write_u16(field.data.length);
+      for (const value of field.data) {
+        contentSize += BINHelper.writeField(bs, value, true);
+      }
+      (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
+      (bs as any).sizeOffsets.push([returnOffset, contentSize]);
+
+      size += contentSize;
+    }
+    return [null, size];
+  }
+
+  public static writeOption(bs: BinStream, field: BINField): [null, number] {
+    let size = 0;
+    bs.write_u8(field.valueType!);
+    const count = field.data === null ? 0 : 1;
+    bs.write_u8(count);
+    size += 1 + 1;
+    if (count !== 0) {
+      size += BINHelper.writeValue(bs, field.data, field.valueType!, false);
+    }
+    return [null, size];
+  }
+
+  public static writeMap(bs: BinStream, field: BINField): [null, number] {
+    let size = 0;
+    bs.write_u8(field.keyType!, field.valueType!);
+
+    const returnOffset = bs.tell();
+    bs.write_u32(0); // size placeholder
+    size += 1 + 1 + 4;
+
+    let contentSize = 4;
+    bs.write_u32(field.data.length);
+    for (const [key, value] of field.data) {
+      contentSize += BINHelper.writeValue(bs, key, field.keyType!, false);
+      contentSize += BINHelper.writeValue(bs, value, field.valueType!, false);
+    }
+    (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
+    (bs as any).sizeOffsets.push([returnOffset, contentSize]);
+
+    size += contentSize;
+    return [null, size];
+  }
+
+  // Write field dispatch table
+  private static writeFieldDict: Record<BINType, (bs: BinStream, field: BINField) => [null, number]> = {
+    [BINType.Empty]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Bool]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.I8]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.U8]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.I16]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.U16]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.I32]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.U32]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.I64]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.U64]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.F32]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Vec2]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Vec3]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Vec4]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Mtx4]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.RGBA]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.String]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Hash]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.File]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Link]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.Flag]: (bs, field) => BINHelper.writeBasic(bs, field),
+    [BINType.List]: (bs, field) => BINHelper.writeListOrList2(bs, field),
+    [BINType.List2]: (bs, field) => BINHelper.writeListOrList2(bs, field),
+    [BINType.Pointer]: (bs, field) => BINHelper.writePointerOrEmbed(bs, field),
+    [BINType.Embed]: (bs, field) => BINHelper.writePointerOrEmbed(bs, field),
+    [BINType.Option]: (bs, field) => BINHelper.writeOption(bs, field),
+    [BINType.Map]: (bs, field) => BINHelper.writeMap(bs, field)
+  };
+
+  public static writeField(bs: BinStream, field: BINField, headerSize: boolean): number {
+    bs.write_u32(nameOrHexToHash(field.hash!));
+    bs.write_u8(field.type!);
+    const size = BINHelper.writeFieldDict[field.type!](bs, field)[1];
+    return headerSize ? size + 5 : size;
+  }
+}
+
+export class BINField implements JsonSerializable {
+  public hash?: string;
+  public type?: BINType;
+  public hashType?: string;
+  public keyType?: BINType;
+  public valueType?: BINType;
+  public data?: any;
+
+  constructor(options: {
+    hash?: string;
+    type?: BINType;
+    hashType?: string;
+    keyType?: BINType;
+    valueType?: BINType;
+    data?: any;
+  } = {}) {
+    this.hash = options.hash;
+    this.type = options.type;
+    this.hashType = options.hashType;
+    this.keyType = options.keyType;
+    this.valueType = options.valueType;
+    this.data = options.data;
+  }
+
+  toJSON(): any {
+    const result: any = {
+      hash: this.hash,
+      type: this.type !== undefined ? BINType[this.type] : undefined,
+      data: this.data
+    };
+
+    if (this.type === BINType.List || this.type === BINType.List2) {
+      result.valueType = this.valueType !== undefined ? BINType[this.valueType] : undefined;
+    } else if (this.type === BINType.Pointer || this.type === BINType.Embed) {
+      result.hashType = this.hashType;
+    } else if (this.type === BINType.Map) {
+      result.keyType = this.keyType !== undefined ? BINType[this.keyType] : undefined;
+      result.valueType = this.valueType !== undefined ? BINType[this.valueType] : undefined;
+    } else if (this.type === BINType.Option) {
+      result.valueType = this.valueType !== undefined ? BINType[this.valueType] : undefined;
+    }
+
+    return result;
+  }
+
+  __json__(): any {
+    return this.toJSON();
+  }
+}
+
+export class BINPatch implements JsonSerializable {
+  public hash?: string;
+  public path?: string;
+  public type?: BINType;
+  public data?: any;
+
+  constructor(options: {
+    hash?: string;
+    path?: string;
+    type?: BINType;
+    data?: any;
+  } = {}) {
+    this.hash = options.hash;
+    this.path = options.path;
+    this.type = options.type;
+    this.data = options.data;
+  }
+
+  toJSON(): any {
+    return {
+      hash: this.hash,
+      path: this.path,
+      type: this.type !== undefined ? BINType[this.type] : undefined,
+      data: this.data
+    };
+  }
+
+  __json__(): any {
+    return this.toJSON();
+  }
+}
+
+export class BINEntry implements JsonSerializable {
+  public hash?: string;
+  public type?: string;
+  public data: BINField[] = [];
+
+  constructor(options: {
+    hash?: string;
+    type?: string;
+    data?: BINField[];
+  } = {}) {
+    this.hash = options.hash;
+    this.type = options.type;
+    this.data = options.data || [];
+  }
+
+  toJSON(): any {
+    return {
+      hash: this.hash,
+      type: this.type,
+      data: this.data
+    };
+  }
+
+  __json__(): any {
+    return this.toJSON();
+  }
+}
+
+export class BIN implements JsonSerializable {
+  public signature?: string;
+  public version?: number;
+  public isPatch: boolean = false;
+  public links: string[] = [];
+  public entries: BINEntry[] = [];
+  public patches?: BINPatch[];
+
+  constructor(options: {
+    signature?: string;
+    version?: number;
+    isPatch?: boolean;
+    links?: string[];
+    entries?: BINEntry[];
+    patches?: BINPatch[];
+  } = {}) {
+    this.signature = options.signature;
+    this.version = options.version;
+    this.isPatch = options.isPatch || false;
+    this.links = options.links || [];
+    this.entries = options.entries || [];
+    this.patches = options.patches;
+  }
+
+  private stream(path?: string, mode?: string, raw?: Buffer): BinStream {
+    if (raw !== undefined) {
+      if (raw === true as any) { // the bool True value
+        return BinStream.create();
+      } else {
+        return BinStream.fromBuffer(raw);
+      }
+    }
+    return BinStream.fromFile(path!, mode);
+  }
+
+  public read(path?: string, raw?: Buffer): void {
+    const bs = this.stream(path, 'rb', raw);
+
+    try {
+      // header
+      this.signature = bs.read_s(4, 'utf-8')[0];
+      if (!['PROP', 'PTCH'].includes(this.signature)) {
+        throw new Error(`pyRitoFile: Failed: Read BIN ${path}: Wrong file signature: ${this.signature}`);
+      }
+
+      if (this.signature === 'PTCH') {
+        this.isPatch = true;
+        bs.pad(8); // patch header
+        const magic = bs.read_s(4, 'utf-8')[0];
+        if (magic !== 'PROP') {
+          throw new Error(`pyRitoFile: Failed: Read BIN ${path}: Missing PROP after PTCH signature.`);
+        }
+      }
+
+      this.version = bs.read_u32()[0];
+      if (![1, 2, 3].includes(this.version)) {
+        throw new Error(`pyRitoFile: Failed: Read BIN ${path}: Unsupported file version: ${this.version}`);
+      }
+
+      // links
+      if (this.version >= 2) {
+        const linkCount = bs.read_u32()[0];
+        this.links = [];
+        for (let i = 0; i < linkCount; i++) {
+          this.links.push(bs.read_s_sized16('utf-8')[0]);
+        }
+      }
+
+      // entry_types + entries
+      const entryCount = bs.read_u32()[0];
+      const entryTypes = bs.read_u32(entryCount);
+      const entryOffset = bs.tell();
+
+      try {
+        // read as new bin
+        this.entries = [];
+        for (let entryId = 0; entryId < entryCount; entryId++) {
+          const entry = new BINEntry();
+          entry.type = hash_to_hex(entryTypes[entryId]);
+          bs.pad(4); // size
+          entry.hash = hash_to_hex(bs.read_u32()[0]);
+          const fieldCount = bs.read_u16()[0];
+          entry.data = [];
+          for (let i = 0; i < fieldCount; i++) {
+            entry.data.push(BINHelper.readField(bs));
+          }
+          this.entries.push(entry);
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('ValueError')) {
+          // legacy bin, fall back
+          bs.seek(entryOffset);
+          BINHelper.legacyRead = true;
+          this.entries = [];
+          for (let entryId = 0; entryId < entryCount; entryId++) {
+            const entry = new BINEntry();
+            entry.type = hash_to_hex(entryTypes[entryId]);
+            bs.pad(4); // size
+            entry.hash = hash_to_hex(bs.read_u32()[0]);
+            const fieldCount = bs.read_u16()[0];
+            entry.data = [];
+            for (let i = 0; i < fieldCount; i++) {
+              entry.data.push(BINHelper.readField(bs));
+            }
+            this.entries.push(entry);
+          }
+          BINHelper.legacyRead = false;
+        } else {
+          // raise any other errors
+          throw error;
+        }
+      }
+
+      // patches
+      if (this.isPatch && this.version >= 3) {
+        const patchCount = bs.read_u32()[0];
+        this.patches = [];
+        for (let i = 0; i < patchCount; i++) {
+          const patch = new BINPatch();
+          patch.hash = hash_to_hex(bs.read_u32()[0]);
+          bs.pad(4); // size
+          patch.type = BINHelper.fixType(bs.read_u8()[0]);
+          patch.path = bs.read_s_sized16('utf-8')[0];
+          patch.data = BINHelper.readValue(bs, patch.type);
+          this.patches.push(patch);
+        }
+      }
+    } finally {
+      bs.close();
+    }
+  }
+
+  public write(path?: string, raw?: Buffer): Buffer | null {
+    const bs = this.stream(path, 'wb', raw);
+
+    try {
+      // header
+      if (this.isPatch) {
+        bs.write_s('PTCH', 'utf-8');
+        bs.write_u32(1, 0); // patch header
+      }
+      bs.write_s('PROP', 'utf-8');
+      bs.write_u32(this.version || 3); // version
+
+      // links
+      bs.write_u32(this.links.length);
+      for (const link of this.links) {
+        bs.write_s_sized16(link, 'utf-8');
+      }
+
+      // entry_types + entries
+      bs.write_u32(this.entries.length);
+      for (const entry of this.entries) {
+        bs.write_u32(nameOrHexToHash(entry.type!));
+      }
+
+      (bs as any).sizeOffsets = []; // this helps to write sizes
+      for (const entry of this.entries) {
+        const returnOffset = bs.tell();
+
+        bs.write_u32(0); // size placeholder
+        let entrySize = 4 + 2;
+
+        bs.write_u32(nameOrHexToHash(entry.hash!));
+        bs.write_u16(entry.data.length);
+        for (const field of entry.data) {
+          entrySize += BINHelper.writeField(bs, field, true);
+        }
+        (bs as any).sizeOffsets.push([returnOffset, entrySize]);
+      }
+
+      // patches
+      if (this.isPatch && this.patches) {
+        bs.write_u32(this.patches.length);
+        for (const patch of this.patches) {
+          bs.write_u32(nameOrHexToHash(patch.hash!));
+
+          const returnOffset = bs.tell();
+          bs.write_u32(0); // size placeholder
+          let patchSize = 1 + 2 + Buffer.from(patch.path!, 'utf-8').length;
+
+          bs.write_u8(patch.type!);
+          bs.write_s_sized16(patch.path!, 'utf-8');
+          patchSize += BINHelper.writeValue(bs, patch.data, patch.type!, false);
+          (bs as any).sizeOffsets.push([returnOffset, patchSize]);
+        }
+      }
+
+      // jump around and write sizes
+      for (const [offset, size] of (bs as any).sizeOffsets) {
+        bs.seek(offset);
+        bs.write_u32(size);
+      }
+
+      return raw ? bs.raw() : null;
+    } finally {
+      bs.close();
+    }
+  }
+
+  public unHash(hashtables?: Record<string, Record<string, string>>): void {
+    if (!hashtables) {
+      return;
+    }
+
+    const unHashValue = (value: any, valueType: BINType): any => {
+      if (valueType === BINType.Hash) {
+        return hexToName(hashtables, 'hashes.binhashes.txt', value);
+      } else if (valueType === BINType.Link) {
+        return hexToName(hashtables, 'hashes.binentries.txt', value);
+      } else if (valueType === BINType.List || valueType === BINType.List2) {
+        return value.data.map((v: any) => unHashValue(v, valueType));
+      } else if (valueType === BINType.Embed || valueType === BINType.Pointer) {
+        if (value.hashType !== '00000000') {
+          value.hashType = hexToName(hashtables, 'hashes.bintypes.txt', value.hashType);
+          for (const f of value.data) {
+            unHashField(f);
+          }
+        }
+      }
+      return value;
+    };
+
+    const unHashField = (field: BINField): void => {
+      field.hash = hexToName(hashtables, 'hashes.binfields.txt', field.hash!);
+      field.type = hexToName(hashtables, 'hashes.bintypes.txt', field.type!.toString()) as any;
+
+      if (field.type === BINType.List || field.type === BINType.List2) {
+        field.valueType = hexToName(hashtables, 'hashes.bintypes.txt', field.valueType!.toString()) as any;
+        field.data = field.data.map((v: any) => unHashValue(v, field.valueType!));
+      } else if (field.type === BINType.Embed || field.type === BINType.Pointer) {
+        if (field.hashType !== '00000000') {
+          field.hashType = hexToName(hashtables, 'hashes.bintypes.txt', field.hashType!);
+          for (const f of field.data) {
+            unHashField(f);
+          }
+        }
+      } else if (field.type === BINType.Map) {
+        field.keyType = hexToName(hashtables, 'hashes.bintypes.txt', field.keyType!.toString()) as any;
+        field.valueType = hexToName(hashtables, 'hashes.bintypes.txt', field.valueType!.toString()) as any;
+        const newData: Record<any, any> = {};
+        for (const [key, value] of field.data) {
+          const unHashedKey = unHashValue(key, field.keyType!);
+          const unHashedValue = unHashValue(value, field.valueType!);
+          newData[unHashedKey] = unHashedValue;
+        }
+        field.data = newData;
+      } else {
+        field.data = unHashValue(field.data, field.type!);
+      }
+    };
+
+    for (const entry of this.entries) {
+      entry.hash = hexToName(hashtables, 'hashes.binentries.txt', entry.hash!);
+      entry.type = hexToName(hashtables, 'hashes.bintypes.txt', entry.type!);
+      for (const field of entry.data) {
+        unHashField(field);
+      }
+    }
+  }
+
+  toJSON(): any {
+    return {
+      signature: this.signature,
+      version: this.version,
+      isPatch: this.isPatch,
+      links: this.links,
+      entries: this.entries,
+      patches: this.patches
+    };
+  }
+
+  __json__(): any {
+    return this.toJSON();
+  }
+}

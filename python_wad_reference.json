@@ -1,0 +1,38 @@
+{
+  "wad": {
+    "signature": "RW",
+    "version": 3.3,
+    "chunks": [
+      "<pyritofile.wad.WADChunk object at 0x000002B4DA6832C0>",
+      "<pyritofile.wad.WADChunk object at 0x000002B4DA683340>"
+    ]
+  },
+  "chunks": [
+    {
+      "id": 0,
+      "hash": "test/file1.txt",
+      "offset": 336,
+      "compressed_size": 11,
+      "decompressed_size": 11,
+      "compression_type": 0,
+      "duplicated": false,
+      "subchunk_start": 0,
+      "subchunk_count": 0,
+      "checksum": 0,
+      "extension": "txt"
+    },
+    {
+      "id": 1,
+      "hash": "test/file2.bin",
+      "offset": 347,
+      "compressed_size": 13,
+      "decompressed_size": 13,
+      "compression_type": 0,
+      "duplicated": false,
+      "subchunk_start": 0,
+      "subchunk_count": 0,
+      "checksum": 0,
+      "extension": "bin"
+    }
+  ]
+}

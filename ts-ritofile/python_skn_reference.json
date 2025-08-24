@@ -1,0 +1,22 @@
+{
+  "signature": "0x112233",
+  "version": 1.1,
+  "flags": null,
+  "bounding_box": null,
+  "bounding_sphere": null,
+  "vertex_type": null,
+  "vertex_size": null,
+  "submeshes": [
+    "<pyritofile.skn.SKNSubmesh object at 0x00000259BB472430>"
+  ],
+  "indices": [
+    0,
+    1,
+    2
+  ],
+  "vertices": [
+    "<pyritofile.skn.SKNVertex object at 0x00000259BBFD04C0>",
+    "<pyritofile.skn.SKNVertex object at 0x00000259BBFD0520>",
+    "<pyritofile.skn.SKNVertex object at 0x00000259BBFD0580>"
+  ]
+}
