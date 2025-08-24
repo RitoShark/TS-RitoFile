@@ -1,0 +1,31 @@
+# Python test reference files
+test-*-python-reference.py
+*_reference.wad
+*_reference.json
+
+# Test files
+test-*.js
+test-*.py
+
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Environment
+.env
+.env.local
+.env.test
