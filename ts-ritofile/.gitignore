@@ -80,12 +80,13 @@ jspm_packages/
 # TernJS port file
 .tern-port
 
-# Test files - validation and comparison tests
-test-*-validation.js
-test-*-comparison.js
-test-*-functionality.js
-test-*-comprehensive-validation.js
-test-*-basic-functionality.js
-test-*-final-validation.js
-test-*-python-comparison.js
-test-*-zstd-validation.js
+# Test files - all test files and debug files
+test-*.js
+test-*.py
+debug-*.js
+*_test_output.json
+*_IMPLEMENTATION_SUMMARY.md
+*_VALIDATION_REPORT.md
+*_reference.json
+python_*_test.py
+test_*.tex
