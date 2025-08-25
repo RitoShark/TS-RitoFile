@@ -363,24 +363,43 @@ function xxh3_readLE64(buffer: Buffer, offset: number): bigint {
 }
 
 /**
- * CACHED_BIN_HASHES equivalent - a Map that automatically computes hashes for missing keys
+ * CACHED_BIN_HASHES equivalent - a class that automatically computes hashes for missing keys
+ * Matches Python dict behavior exactly
  */
-export class CACHED_BIN_HASHES extends Map<string, string> {
+export class CACHED_BIN_HASHES {
+  private cache: Map<string, string> = new Map();
+
+  // Implement Python dict-like __getitem__ behavior
   get(key: string): string {
-    if (this.has(key)) {
-      return super.get(key)!;
+    if (this.cache.has(key)) {
+      return this.cache.get(key)!;
     } else {
       const hash = bin_hash(key);
-      this.set(key, hash);
+      this.cache.set(key, hash);
       return hash;
     }
   }
 
-  // Override bracket notation behavior
+  // Implement Python dict-like __setitem__ behavior
+  set(key: string, value: string): void {
+    this.cache.set(key, value);
+  }
+
+  // Implement Python dict-like keys() method
+  keys(): IterableIterator<string> {
+    return this.cache.keys();
+  }
+
+  // Implement Python dict-like has() method
+  has(key: string): boolean {
+    return this.cache.has(key);
+  }
+
+  // Support bracket notation for TypeScript
   [key: string]: any;
 }
 
-// Create a default instance for global use
+// Create a default instance for global use (matches Python behavior)
 export const cachedBinHashes = new CACHED_BIN_HASHES();
 
 // Utility function for extension guessing (from WAD format)

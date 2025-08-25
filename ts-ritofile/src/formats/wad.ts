@@ -443,3 +443,6 @@ export class WAD implements JsonSerializable {
     };
   }
 }
+
+// Export wad_hash and guess_extension aliases to match Python import
+export { wad_name_to_hex as wad_hash, guess_extension } from '../hash/hash-utils';

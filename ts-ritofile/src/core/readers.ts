@@ -49,6 +49,13 @@ export function readRST(path: string, raw?: Buffer): RST {
   return rst;
 }
 
+// Python-style convenience function
+export function read_rst(path?: string, raw?: Buffer): RST {
+  const rst = new RST();
+  rst.read(path!, raw);
+  return rst;
+}
+
 export function readTEX(path: string, raw?: Buffer): TEX {
   const tex = new TEX();
   tex.read(path, raw);

@@ -53,13 +53,7 @@ export function to_json(obj: SupportedFormat): string {
   return toJson(obj);
 }
 
-// Python-style convenience functions
-export function read_rst(path: string, raw?: Buffer): RST {
-  const rst = new RST();
-  rst.read(path, raw);
-  return rst;
-}
-
+// RST convenience functions
 export function write_rst(path: string, rst: RST): void {
   rst.write(path);
 }

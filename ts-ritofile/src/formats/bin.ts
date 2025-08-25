@@ -785,3 +785,6 @@ export class BIN implements JsonSerializable {
     return this.toJSON();
   }
 }
+
+// Export bin_hash alias to match Python import
+export { name_to_hex as bin_hash } from '../hash/hash-utils';
