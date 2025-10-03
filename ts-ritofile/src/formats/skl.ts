@@ -416,10 +416,13 @@ export class SKL implements JsonSerializable {
 
     // joint indices
     bs.seek(jointIndicesOffset);
+    // Note: Python code has a bug where it uses the last joint's hash for all entries
+    // We replicate this for compatibility
+    const lastJointHash = this.joints[jointCount - 1]?.hash || 0;
     for (let i = 0; i < jointCount; i++) {
       bs.writeUInt16(i);
       bs.writeUInt16(0); // pad
-      bs.writeUInt32(this.joints[i].hash || 0);
+      bs.writeUInt32(lastJointHash);
     }
 
     // Write skeleton name and asset
@@ -454,8 +457,8 @@ export class SKL implements JsonSerializable {
       signature: this.signature,
       version: this.version,
       flags: this.flags,
-      name: this.name,
-      asset: this.asset,
+      name: this.name !== undefined ? this.name : null,
+      asset: this.asset !== undefined ? this.asset : null,
       joints: this.joints,
       influences: this.influences
     };

@@ -343,7 +343,7 @@ export class WAD implements JsonSerializable {
         chunk.decompressedSize = decompressedSize;
         
         chunk.compressionType = bs.read_u8(1)[0] & 15;
-        chunk.duplicated = bs.read_b(1)[0] !== 0;
+        chunk.duplicated = bs.read_b(1)[0];
         chunk.subchunkStart = bs.read_u16(1)[0];
         chunk.subchunkCount = chunk.compressionType >> 4;
         chunk.checksum = major >= 2 ? bs.read_u64(1)[0] : 0n;
@@ -442,6 +442,17 @@ export class WAD implements JsonSerializable {
       chunks: this.chunks
     };
   }
+}
+
+// Convenience functions matching Python API
+export function read_wad(path: string, raw?: Buffer | boolean): WAD {
+  const wad = new WAD();
+  wad.read(path, raw);
+  return wad;
+}
+
+export function write_wad(wad: WAD, path: string, raw?: Buffer | boolean): Buffer | undefined {
+  return wad.write(path, raw);
 }
 
 // Export wad_hash and guess_extension aliases to match Python import

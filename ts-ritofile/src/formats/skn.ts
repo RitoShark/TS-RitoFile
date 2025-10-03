@@ -3,23 +3,29 @@ import { Vector } from '../structures/vector';
 import { BoundingBox } from '../structures/bounding-box';
 import { BoundingSphere } from '../structures/bounding-sphere';
 import { JsonSerializable } from '../core/json-encoder';
-import { FNV1a, hash_to_hex } from '../hash/hash-utils';
+import { FNV1a, bin_hash } from '../hash/hash-utils';
 
-function bin_hash(name: string): string {
-  return hash_to_hex(FNV1a(name));
-}
-
+/**
+ * Represents the vertex type in an SKN file.
+ */
 export enum SKNVertexType {
   BASIC = 0,
   COLOR = 1,
   TANGENT = 2
 }
 
-// Helper function to get enum name (equivalent to Python's __json__)
-export function getSKNVertexTypeName(value: SKNVertexType): string {
-  return Object.keys(SKNVertexType)[Object.values(SKNVertexType).indexOf(value)];
-}
-
+/**
+ * Represents a single Vertex.
+ * 
+ * Fields:
+ * - position: Vector, local XYZ position.
+ * - influences: A tuple, representing each unique bone id that has influence in the vertex.
+ * - weights: A tuple, representing how much weight the certain bone id has in the vertex.
+ * - normal: Vector, normals of the vertex.
+ * - uv: Vector, UV coordinates.
+ * - color: Optional tuple (RGBA), present when vertex_type is COLOR or TANGENT.
+ * - tangent: Optional Vector, present when vertex_type is TANGENT.
+ */
 export class SKNVertex implements JsonSerializable {
   public position?: Vector;
   public influences?: [number, number, number, number];
@@ -29,19 +35,44 @@ export class SKNVertex implements JsonSerializable {
   public color?: [number, number, number, number];
   public tangent?: Vector;
 
-  toJSON(): any {
+  constructor() {
+    this.position = undefined;
+    this.influences = undefined;
+    this.weights = undefined;
+    this.normal = undefined;
+    this.uv = undefined;
+    this.color = undefined;
+    this.tangent = undefined;
+  }
+
+  __json__(): any {
     return {
       position: this.position,
       influences: this.influences,
       weights: this.weights,
       normal: this.normal,
       uv: this.uv,
-      color: this.color,
-      tangent: this.tangent
+      color: this.color !== undefined ? this.color : null,
+      tangent: this.tangent !== undefined ? this.tangent : null
     };
+  }
+
+  toJSON(): any {
+    return this.__json__();
   }
 }
 
+/**
+ * Represents a single Submesh.
+ * 
+ * Fields:
+ * - name: String, name of the submesh.
+ * - bin_hash: String, name of the submesh as FNV1a lowered hash.
+ * - vertex_start: Integer, where the vertex start.
+ * - vertex_count: Integer, amount of unique vertices.
+ * - index_start: Integer, where the index starts.
+ * - index_count: Integer, amount of unique indices.
+ */
 export class SKNSubmesh implements JsonSerializable {
   public name?: string;
   public bin_hash?: string;
@@ -50,7 +81,16 @@ export class SKNSubmesh implements JsonSerializable {
   public index_start?: number;
   public index_count?: number;
 
-  toJSON(): any {
+  constructor() {
+    this.name = undefined;
+    this.bin_hash = undefined;
+    this.vertex_start = undefined;
+    this.vertex_count = undefined;
+    this.index_start = undefined;
+    this.index_count = undefined;
+  }
+
+  __json__(): any {
     return {
       name: this.name,
       bin_hash: this.bin_hash,
@@ -60,8 +100,27 @@ export class SKNSubmesh implements JsonSerializable {
       index_count: this.index_count
     };
   }
+
+  toJSON(): any {
+    return this.__json__();
+  }
 }
 
+/**
+ * Represents a Simple Skin Mesh (3D File) from League of Legends.
+ * 
+ * Fields:
+ * - signature: A string that contains the hex value of the SKN signature.
+ * - version: A float that represents the version (major.minor).
+ * - flags: Optional integer for version 4.x files.
+ * - bounding_box: Optional BoundingBox for version 4.x files.
+ * - bounding_sphere: Optional BoundingSphere for version 4.x files.
+ * - vertex_type: Optional SKNVertexType for version 4.x files.
+ * - vertex_size: Optional integer for version 4.x files.
+ * - submeshes: A list of SKNSubmesh.
+ * - vertices: A list of SKNVertex.
+ * - indices: A list of integers representing triangle indices.
+ */
 export class SKN implements JsonSerializable {
   public signature?: string;
   public version?: number;
@@ -74,6 +133,19 @@ export class SKN implements JsonSerializable {
   public indices: number[] = [];
   public vertices: SKNVertex[] = [];
 
+  constructor() {
+    this.signature = undefined;
+    this.version = undefined;
+    this.flags = undefined;
+    this.bounding_box = undefined;
+    this.bounding_sphere = undefined;
+    this.vertex_type = undefined;
+    this.vertex_size = undefined;
+    this.submeshes = [];
+    this.indices = [];
+    this.vertices = [];
+  }
+
   static fromFile(path: string): SKN {
     const skn = new SKN();
     skn.read(path);
@@ -82,41 +154,51 @@ export class SKN implements JsonSerializable {
 
   static fromBuffer(buffer: Buffer): SKN {
     const skn = new SKN();
-    skn.readFromBuffer(buffer);
+    skn.read(undefined, buffer);
     return skn;
   }
 
-  read(path?: string, raw?: Buffer): void {
-    let stream: BinStream;
-    if (raw) {
-      stream = new BinStream(raw);
-    } else if (path) {
-      stream = BinStream.fromFile(path);
-    } else {
-      throw new Error('Either path or raw buffer must be provided');
+  /**
+   * Used to manually write / read SKN files.
+   */
+  stream(path?: string, mode?: string, raw?: Buffer): BinStream {
+    if (raw !== undefined) {
+      if (raw === true as any) {
+        return new BinStream(Buffer.alloc(0), true);
+      } else {
+        return new BinStream(raw, mode === 'wb');
+      }
     }
-    this.readFromStream(stream);
+    if (path) {
+      return BinStream.fromFile(path, mode);
+    }
+    throw new Error('Either path or raw buffer must be provided');
   }
 
-  readFromBuffer(buffer: Buffer): void {
-    const stream = new BinStream(buffer);
-    this.readFromStream(stream);
-  }
+  /**
+   * Initialize the fields of SKN by reading from a file or buffer.
+   */
+  read(path?: string, raw?: Buffer): void {
+    const bs = this.stream(path, 'rb', raw);
 
-  private readFromStream(bs: BinStream): void {
+    // Read signature
     const signature = bs.readUInt32(1)[0];
     if (signature !== 0x00112233) {
-      throw new Error(`Wrong SKN signature: 0x${signature.toString(16)}`);
+      throw new Error(
+        `pyRitoFile: Failed: Read SKN ${path}: Wrong signature file: ${signature.toString(16)}`
+      );
     }
     this.signature = `0x${signature.toString(16)}`;
 
-    const versionParts = bs.readUInt16(2);
-    const major = versionParts[0];
-    const minor = versionParts[1];
+    // Read version
+    const [major, minor] = bs.readUInt16(2);
     this.version = parseFloat(`${major}.${minor}`);
-
+    // Python logic: if major not in (0, 2, 4) and minor != 1
+    // This allows: 0.x, 2.x, 4.x, or any major with minor=1
     if (![0, 2, 4].includes(major) && minor !== 1) {
-      throw new Error(`Unsupported SKN version: ${major}.${minor}`);
+      throw new Error(
+        `pyRitoFile: Failed: Read SKN ${path}: Unsupported file version: ${major}.${minor}`
+      );
     }
 
     let indexCount: number;
@@ -124,9 +206,7 @@ export class SKN implements JsonSerializable {
 
     if (major === 0) {
       // Version 0 doesn't have submesh data
-      const counts = bs.readUInt32(2);
-      indexCount = counts[0];
-      vertexCount = counts[1];
+      [indexCount, vertexCount] = bs.readUInt32(2);
 
       const submesh = new SKNSubmesh();
       submesh.name = 'Base';
@@ -140,16 +220,12 @@ export class SKN implements JsonSerializable {
       // Read submeshes
       const submeshCount = bs.readUInt32(1)[0];
       this.submeshes = [];
-
       for (let i = 0; i < submeshCount; i++) {
         const submesh = new SKNSubmesh();
         submesh.name = bs.readStringPadded(64);
         submesh.bin_hash = bin_hash(submesh.name);
-        const submeshData = bs.readUInt32(4);
-        submesh.vertex_start = submeshData[0];
-        submesh.vertex_count = submeshData[1];
-        submesh.index_start = submeshData[2];
-        submesh.index_count = submeshData[3];
+        [submesh.vertex_start, submesh.vertex_count, submesh.index_start, submesh.index_count] = 
+          bs.readUInt32(4);
         this.submeshes.push(submesh);
       }
 
@@ -157,50 +233,48 @@ export class SKN implements JsonSerializable {
         this.flags = bs.readUInt32(1)[0];
       }
 
-      const counts = bs.readUInt32(2);
-      indexCount = counts[0];
-      vertexCount = counts[1];
+      [indexCount, vertexCount] = bs.readUInt32(2);
 
       if (major === 4) {
         this.vertex_size = bs.readUInt32(1)[0];
-        const vertexTypeValue = bs.readUInt32(1)[0];
-        if (![0, 1, 2].includes(vertexTypeValue)) {
-          throw new Error(`Invalid vertex type: ${vertexTypeValue}`);
+        const vertexType = bs.readUInt32(1)[0];
+        if (![0, 1, 2].includes(vertexType)) {
+          throw new Error(
+            `pyRitoFile: Failed: Read SKN ${path}: Invalid vertex_type: ${vertexType}`
+          );
         }
-        this.vertex_type = vertexTypeValue as SKNVertexType;
-
+        this.vertex_type = vertexType as SKNVertexType;
+        
         const minVec = bs.readVec3(1)[0];
         const maxVec = bs.readVec3(1)[0];
         this.bounding_box = new BoundingBox(minVec, maxVec);
-
-        const sphereCenter = bs.readVec3(1)[0];
+        
+        const spherePoint = bs.readVec3(1)[0];
         const sphereRadius = bs.readFloat32(1)[0];
-        this.bounding_sphere = new BoundingSphere(sphereCenter, sphereRadius);
+        this.bounding_sphere = new BoundingSphere(spherePoint, sphereRadius);
       }
     }
 
-    // Read indices
-    if (indexCount % 3 !== 0) {
-      throw new Error(`Bad indices data: ${indexCount}`);
+    if (indexCount % 3 > 0) {
+      throw new Error(
+        `pyRitoFile: Failed: Read SKN ${path}: Bad indices data: ${indexCount}`
+      );
     }
 
-    const rawIndices = bs.readUInt16(indexCount);
+    // Read unique indices
+    const indices = bs.readUInt16(indexCount);
     this.indices = [];
-
-    // Filter out degenerate triangles
-    for (let i = 0; i < rawIndices.length; i += 3) {
-      const i0 = rawIndices[i];
-      const i1 = rawIndices[i + 1];
-      const i2 = rawIndices[i + 2];
-
-      if (i0 !== i1 && i1 !== i2 && i2 !== i0) {
-        this.indices.push(i0, i1, i2);
+    for (let i = 0; i < indexCount; i += 3) {
+      if (indices[i] === indices[i + 1] || 
+          indices[i + 1] === indices[i + 2] || 
+          indices[i + 2] === indices[i]) {
+        continue;
       }
+      this.indices.push(indices[i], indices[i + 1], indices[i + 2]);
     }
 
     // Read vertices
     this.vertices = [];
-
     for (let i = 0; i < vertexCount; i++) {
       const vertex = new SKNVertex();
       vertex.position = bs.readVec3(1)[0];
@@ -208,38 +282,26 @@ export class SKN implements JsonSerializable {
       vertex.weights = bs.readFloat32(4) as [number, number, number, number];
       vertex.normal = bs.readVec3(1)[0];
       vertex.uv = bs.readVec2(1)[0];
-
+      
       if (this.vertex_type === SKNVertexType.COLOR || this.vertex_type === SKNVertexType.TANGENT) {
         vertex.color = bs.readUInt8(4) as [number, number, number, number];
         if (this.vertex_type === SKNVertexType.TANGENT) {
           vertex.tangent = bs.readVec4(1)[0];
         }
       }
-
+      
       this.vertices.push(vertex);
     }
   }
 
-  write(path?: string, raw?: boolean): Buffer | void {
-    const buffer = this.writeToBuffer();
-    
-    if (raw) {
-      return buffer;
-    } else if (path) {
-      const fs = require('fs');
-      fs.writeFileSync(path, buffer);
-    } else {
-      throw new Error('Either path or raw=true must be provided');
-    }
-  }
+  /**
+   * Exports SKN data to a file or buffer.
+   */
+  write(path?: string, raw?: Buffer): Buffer | void {
+    const bs = this.stream(path, 'wb', raw);
 
-  writeToBuffer(): Buffer {
-    const buffer = Buffer.alloc(1024 * 1024); // Allocate large buffer
-    const bs = new BinStream(buffer, true); // Make it writable
-
-    // Write header
+    // Write magic and version
     bs.writeUInt32(0x00112233);
-    
     if (this.version !== undefined && this.version >= 4) {
       bs.writeUInt16(4, 1);
     } else {
@@ -250,7 +312,7 @@ export class SKN implements JsonSerializable {
     // Write submeshes
     bs.writeUInt32(this.submeshes.length);
     for (const submesh of this.submeshes) {
-      bs.writeString((submesh.name || '').padEnd(64, '\0'));
+      bs.write_s_padded(submesh.name || '', 64);
       bs.writeUInt32(
         submesh.vertex_start || 0,
         submesh.vertex_count || 0,
@@ -268,93 +330,86 @@ export class SKN implements JsonSerializable {
 
     if (this.version >= 4) {
       bs.writeUInt32(this.vertex_size || 0, this.vertex_type || 0);
-      
       if (this.bounding_box) {
-        bs.writeFloat32(
-          this.bounding_box.min_vec.x, this.bounding_box.min_vec.y, this.bounding_box.min_vec.z!,
-          this.bounding_box.max_vec.x, this.bounding_box.max_vec.y, this.bounding_box.max_vec.z!
-        );
+        bs.write_vec3(this.bounding_box.min_vec);
+        bs.write_vec3(this.bounding_box.max_vec);
       } else {
-        bs.writeFloat32(0, 0, 0, 0, 0, 0);
+        bs.write_vec3(new Vector(0, 0, 0));
+        bs.write_vec3(new Vector(0, 0, 0));
       }
-
       if (this.bounding_sphere) {
-        bs.writeFloat32(
-          this.bounding_sphere.point.x, this.bounding_sphere.point.y, this.bounding_sphere.point.z!,
-          this.bounding_sphere.radius
-        );
+        bs.write_vec3(this.bounding_sphere.point);
+        bs.writeFloat32(this.bounding_sphere.radius);
       } else {
-        bs.writeFloat32(0, 0, 0, 0);
+        bs.write_vec3(new Vector(0, 0, 0));
+        bs.writeFloat32(0);
       }
     }
 
-    // Write indices
-    bs.writeUInt16(...this.indices);
+    // Write indices (in chunks to avoid stack overflow)
+    const chunkSize = 1000;
+    for (let i = 0; i < this.indices.length; i += chunkSize) {
+      const chunk = this.indices.slice(i, i + chunkSize);
+      bs.writeUInt16(...chunk);
+    }
 
     // Write vertices
     for (const vertex of this.vertices) {
-      if (vertex.position) {
-        bs.writeFloat32(vertex.position.x, vertex.position.y, vertex.position.z!);
-      } else {
-        bs.writeFloat32(0, 0, 0);
-      }
-
-      if (vertex.influences) {
-        bs.writeUInt8(...vertex.influences);
-      } else {
-        bs.writeUInt8(0, 0, 0, 0);
-      }
-
-      if (vertex.weights) {
-        bs.writeFloat32(...vertex.weights);
-      } else {
-        bs.writeFloat32(0, 0, 0, 0);
-      }
-
-      if (vertex.normal) {
-        bs.writeFloat32(vertex.normal.x, vertex.normal.y, vertex.normal.z!);
-      } else {
-        bs.writeFloat32(0, 0, 0);
-      }
-
-      if (vertex.uv) {
-        bs.writeFloat32(vertex.uv.x, vertex.uv.y);
-      } else {
-        bs.writeFloat32(0, 0);
-      }
-
+      bs.write_vec3(vertex.position || new Vector(0, 0, 0));
+      bs.writeUInt8(...(vertex.influences || [0, 0, 0, 0]));
+      bs.writeFloat32(...(vertex.weights || [0, 0, 0, 0]));
+      bs.write_vec3(vertex.normal || new Vector(0, 0, 0));
+      bs.write_vec2(vertex.uv || new Vector(0, 0));
+      
       if (this.vertex_type === SKNVertexType.COLOR || this.vertex_type === SKNVertexType.TANGENT) {
-        if (vertex.color) {
-          bs.writeUInt8(...vertex.color);
-        } else {
-          bs.writeUInt8(0, 0, 0, 0);
-        }
-
+        bs.writeUInt8(...(vertex.color || [0, 0, 0, 0]));
         if (this.vertex_type === SKNVertexType.TANGENT) {
-          if (vertex.tangent) {
-            bs.writeFloat32(vertex.tangent.x, vertex.tangent.y, vertex.tangent.z!, vertex.tangent.w!);
-          } else {
-            bs.writeFloat32(0, 0, 0, 0);
-          }
+          bs.write_vec4(vertex.tangent || new Vector(0, 0, 0, 0));
         }
       }
     }
 
-    return buffer.subarray(0, bs.tell());
+    if (raw !== undefined) {
+      return bs.raw();
+    } else if (path) {
+      const fs = require('fs');
+      fs.writeFileSync(path, bs.raw());
+    }
   }
 
-  toJSON(): any {
-    return {
+  __json__(): any {
+    const result: any = {
       signature: this.signature,
       version: this.version,
-      flags: this.flags,
-      bounding_box: this.bounding_box,
-      bounding_sphere: this.bounding_sphere,
-      vertex_type: this.vertex_type,
-      vertex_size: this.vertex_size,
+      flags: this.flags !== undefined ? this.flags : null,
+      bounding_box: this.bounding_box !== undefined ? this.bounding_box : null,
+      bounding_sphere: this.bounding_sphere !== undefined ? this.bounding_sphere : null,
+      vertex_type: this.vertex_type !== undefined ? SKNVertexType[this.vertex_type] : null,
+      vertex_size: this.vertex_size !== undefined ? this.vertex_size : null,
       submeshes: this.submeshes,
       indices: this.indices,
       vertices: this.vertices
     };
+    return result;
   }
+
+  toJSON(): any {
+    return this.__json__();
+  }
+}
+
+/**
+ * Convenience function to read an SKN file.
+ */
+export function read_skn(path: string, raw?: Buffer): SKN {
+  const skn = new SKN();
+  skn.read(path, raw);
+  return skn;
+}
+
+/**
+ * Convenience function to write an SKN file.
+ */
+export function write_skn(skn: SKN, path: string, raw?: Buffer): Buffer | void {
+  return skn.write(path, raw);
 }

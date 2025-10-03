@@ -63,14 +63,14 @@ This project involves creating a complete 1:1 TypeScript port of the Python pyri
 
 ### Requirement 6
 
-**User Story:** As a developer, I want comprehensive quality control validation, so that I can be confident the conversion is accurate and complete.
+**User Story:** As a developer, I want comprehensive quality control validation using actual game files, so that I can be confident the conversion is accurate and complete.
 
 #### Acceptance Criteria
 
-1. WHEN I complete each conversion task THEN I SHALL run a quality control subtask to verify completeness
-2. WHEN quality control finds missing functionality THEN I SHALL add the missing components immediately
-3. WHEN I compare Python and TypeScript outputs THEN they SHALL be structurally and functionally identical
-4. WHEN I test edge cases and error conditions THEN both versions SHALL handle them identically
+1. WHEN I complete each conversion task THEN I SHALL test with actual game files from the test-files folder
+2. WHEN I parse game files with TypeScript THEN the output SHALL match Python's output exactly
+3. WHEN I compare Python and TypeScript outputs on real files THEN they SHALL be structurally and functionally identical
+4. WHEN I test with files like ashe_skin63.skl, ashe_skin63.skn, and SirDexal-Archer-Ashe-Custom-Root.bin THEN both versions SHALL produce identical results
 
 ### Requirement 7
 

@@ -885,29 +885,321 @@ export class MAPGEO implements JsonSerializable {
 
     const bs = this.stream(path, 'wb', raw);
     
-    // Write basic MAPGEO structure
+    // Prepare vertex descriptions, vertex buffers, and index buffers
+    this.vertexDescriptions = [];
+    const vertexBuffers: Array<[MAPGEOLayer, number, string, number[]]> = [];
+    const indexBuffers: Array<[MAPGEOLayer, number[]]> = [];
+    
+    for (const model of this.models!) {
+      // Build vertex description
+      let vertexFormats = '';
+      let vertexSize = 0;
+      const vertexDescription = new MAPGEOVertexDescription();
+      vertexDescription.usage = MAPGEOVertexUsage.Static;
+      vertexDescription.elements = [];
+      
+      const vertex = model.vertices![0];
+      
+      if ('Position' in vertex.value) {
+        const element = new MAPGEOVertexElement();
+        element.name = MAPGEOVertexElementName.Position;
+        element.format = MAPGEOVertexElementFormat.XYZ_Float32;
+        vertexDescription.elements.push(element);
+        const [fmt, size] = MAPGEOHelper.MGVertexFormatToPyValues.get(MAPGEOVertexElementFormat.XYZ_Float32)!;
+        vertexFormats += fmt;
+        vertexSize += size;
+      }
+      
+      if ('Normal' in vertex.value) {
+        const element = new MAPGEOVertexElement();
+        element.name = MAPGEOVertexElementName.Normal;
+        element.format = MAPGEOVertexElementFormat.XYZ_Float32;
+        vertexDescription.elements.push(element);
+        const [fmt, size] = MAPGEOHelper.MGVertexFormatToPyValues.get(MAPGEOVertexElementFormat.XYZ_Float32)!;
+        vertexFormats += fmt;
+        vertexSize += size;
+      }
+      
+      if ('PrimaryColor' in vertex.value) {
+        const element = new MAPGEOVertexElement();
+        element.name = MAPGEOVertexElementName.PrimaryColor;
+        element.format = MAPGEOVertexElementFormat.BGRA_Packed8888;
+        vertexDescription.elements.push(element);
+        const [fmt, size] = MAPGEOHelper.MGVertexFormatToPyValues.get(MAPGEOVertexElementFormat.BGRA_Packed8888)!;
+        vertexFormats += fmt;
+        vertexSize += size;
+      }
+      
+      if ('Texcoord0' in vertex.value) {
+        const element = new MAPGEOVertexElement();
+        element.name = MAPGEOVertexElementName.Texcoord0;
+        element.format = MAPGEOVertexElementFormat.XY_Float32;
+        vertexDescription.elements.push(element);
+        const [fmt, size] = MAPGEOHelper.MGVertexFormatToPyValues.get(MAPGEOVertexElementFormat.XY_Float32)!;
+        vertexFormats += fmt;
+        vertexSize += size;
+      }
+      
+      if (this.version > 13 && model.isBush) {
+        const element = new MAPGEOVertexElement();
+        element.name = MAPGEOVertexElementName.Texcoord5;
+        element.format = MAPGEOVertexElementFormat.XYZ_Float32;
+        vertexDescription.elements.push(element);
+        const [fmt, size] = MAPGEOHelper.MGVertexFormatToPyValues.get(MAPGEOVertexElementFormat.XYZ_Float32)!;
+        vertexFormats += fmt;
+        vertexSize += size;
+      }
+      
+      if ('Texcoord7' in vertex.value) {
+        const element = new MAPGEOVertexElement();
+        element.name = MAPGEOVertexElementName.Texcoord7;
+        element.format = MAPGEOVertexElementFormat.XY_Float32;
+        vertexDescription.elements.push(element);
+        const [fmt, size] = MAPGEOHelper.MGVertexFormatToPyValues.get(MAPGEOVertexElementFormat.XY_Float32)!;
+        vertexFormats += fmt;
+        vertexSize += size;
+      }
+      
+      this.vertexDescriptions.push(vertexDescription);
+      
+      // Collect vertex values and calculate bounding box
+      const vertexValues: number[] = [];
+      let boundingBoxMin = new Vector(Infinity, Infinity, Infinity);
+      let boundingBoxMax = new Vector(-Infinity, -Infinity, -Infinity);
+      
+      for (const v of model.vertices!) {
+        for (const element of vertexDescription.elements) {
+          const vertexValue = v.value[MAPGEOVertexElementName[element.name!]];
+          
+          if (vertexValue instanceof Vector) {
+            vertexValues.push(vertexValue.x);
+            if (vertexValue.y !== undefined) vertexValues.push(vertexValue.y);
+            if (vertexValue.z !== undefined) vertexValues.push(vertexValue.z);
+            if (vertexValue.w !== undefined) vertexValues.push(vertexValue.w);
+          } else if (Array.isArray(vertexValue)) {
+            vertexValues.push(...vertexValue);
+          } else {
+            vertexValues.push(vertexValue);
+          }
+          
+          if (element.name === MAPGEOVertexElementName.Position) {
+            const position = vertexValue as Vector;
+            if (boundingBoxMin.x > position.x) boundingBoxMin.x = position.x;
+            if (boundingBoxMin.y > position.y!) boundingBoxMin.y = position.y!;
+            if (boundingBoxMin.z! > position.z!) boundingBoxMin.z = position.z!;
+            if (boundingBoxMax.x < position.x) boundingBoxMax.x = position.x;
+            if (boundingBoxMax.y! < position.y!) boundingBoxMax.y = position.y!;
+            if (boundingBoxMax.z! < position.z!) boundingBoxMax.z = position.z!;
+          }
+        }
+      }
+      
+      const totalVertexSize = vertexSize * model.vertices!.length;
+      vertexBuffers.push([model.layer!, totalVertexSize, vertexFormats, vertexValues]);
+      indexBuffers.push([model.layer!, model.indices!]);
+      model.boundingBox = [boundingBoxMin, boundingBoxMax];
+    }
+    
+    // Write signature and version
     bs.writeString('OEGM');
     bs.writeUInt32(this.version);
     
-    // texture overrides (simplified)
-    if (this.version >= 17) {
+    // Write texture overrides
+    if (this.version > 13) {
       bs.writeUInt32(0); // texture override count
     } else {
       bs.writeUInt32(0); // length of texture override path 1
       bs.writeUInt32(0); // length of texture override path 2
     }
     
-    // vertex descriptions (simplified)
-    bs.writeUInt32(0); // vertex description count
+    // Write vertex descriptions
+    bs.writeUInt32(this.vertexDescriptions.length);
+    for (const vertexDescription of this.vertexDescriptions) {
+      bs.writeUInt32(vertexDescription.usage!);
+      const elementCount = vertexDescription.elements!.length;
+      bs.writeUInt32(elementCount);
+      for (const element of vertexDescription.elements!) {
+        bs.writeUInt32(element.name!);
+        bs.writeUInt32(element.format!);
+      }
+      // Fill remaining empty vertex descriptions
+      for (let i = 0; i < (15 - elementCount); i++) {
+        bs.writeUInt32(MAPGEOVertexElementName.Position);
+        bs.writeUInt32(MAPGEOVertexElementFormat.XYZ_Float32);
+      }
+    }
     
-    // vertex buffers (simplified)
-    bs.writeUInt32(0); // vertex buffer count
+    // Write vertex buffers
+    bs.writeUInt32(vertexBuffers.length);
+    for (const [layer, vertexSize, vertexFormats, vertexValues] of vertexBuffers) {
+      bs.writeUInt8(layer);
+      bs.writeUInt32(vertexSize);
+      
+      // Write vertex data based on format
+      let valueIndex = 0;
+      for (const char of vertexFormats) {
+        if (char === 'f') {
+          bs.writeFloat32(vertexValues[valueIndex++]);
+        } else if (char === 'B') {
+          bs.writeUInt8(vertexValues[valueIndex++]);
+        }
+      }
+    }
     
-    // index buffers (simplified)
-    bs.writeUInt32(0); // index buffer count
+    // Write index buffers
+    bs.writeUInt32(indexBuffers.length);
+    for (const [layer, indices] of indexBuffers) {
+      bs.writeUInt8(layer);
+      bs.writeUInt32(indices.length * 2);
+      for (const index of indices) {
+        bs.writeUInt16(index);
+      }
+    }
     
-    // models (simplified)
-    bs.writeUInt32(0); // model count
+    // Write models
+    bs.writeUInt32(this.models!.length);
+    for (let modelId = 0; modelId < this.models!.length; modelId++) {
+      const model = this.models![modelId];
+      
+      bs.writeUInt32(model.vertices!.length); // vertex count
+      bs.writeUInt32(1); // vertex buffer count
+      bs.writeUInt32(modelId); // vertex description id
+      bs.writeUInt32(modelId); // vertex buffer id
+      bs.writeUInt32(model.indices!.length); // index count
+      bs.writeUInt32(modelId); // index buffer id
+      
+      // layer
+      bs.writeUInt8(model.layer!);
+      
+      // bucket grid hash
+      if (this.version > 13) {
+        bs.writeUInt32(model.bucketGridHash || 0);
+      }
+      
+      // submeshes
+      bs.writeUInt32(model.submeshes!.length);
+      for (const submesh of model.submeshes!) {
+        bs.writeUInt32(0); // hash, always 0?
+        bs.write_s_sized32(submesh.name!);
+        bs.writeUInt32(submesh.indexStart!);
+        bs.writeUInt32(submesh.indexCount!);
+        bs.writeUInt32(submesh.minVertex!);
+        bs.writeUInt32(submesh.maxVertex!);
+      }
+      
+      // flip normals
+      bs.writeUInt8(0);
+      
+      // bounding box
+      bs.writeVec3(model.boundingBox![0]);
+      bs.writeVec3(model.boundingBox![1]);
+      
+      // transform
+      bs.write_mtx4(model.matrix!);
+      
+      // quality, 31 = all quality
+      bs.writeUInt8(31);
+      
+      // bush, render flag
+      if (this.version > 13) {
+        bs.writeUInt8(model.isBush ? 1 : 0);
+        bs.writeUInt16(0); // render flag
+      } else {
+        bs.writeUInt8(0); // render flag
+      }
+      
+      // baked light
+      if (model.bakedLight && model.bakedLight.path) {
+        bs.write_s_sized32(model.bakedLight.path);
+        bs.writeFloat32(1.0, 1.0, 0.0, 0.0);
+      } else {
+        bs.writeUInt32(0);
+        bs.writeFloat32(0.0, 0.0, 0.0, 0.0);
+      }
+      
+      // stationary light
+      bs.writeUInt32(0);
+      bs.writeFloat32(0.0, 0.0, 0.0, 0.0);
+      
+      // texture override
+      if (this.version > 13) {
+        bs.writeUInt32(model.textureOverrides?.length || 0);
+        if (model.textureOverrides) {
+          for (const textureOverride of model.textureOverrides) {
+            bs.writeUInt32(textureOverride.index!);
+            bs.write_s_sized32(textureOverride.path!);
+          }
+        }
+        if (model.textureOverridesScaleOffset) {
+          bs.writeFloat32(...model.textureOverridesScaleOffset);
+        } else {
+          bs.writeFloat32(0.0, 0.0, 0.0, 0.0);
+        }
+      } else {
+        bs.writeUInt32(0);
+        bs.writeFloat32(0.0, 0.0, 0.0, 0.0);
+      }
+    }
+    
+    // bucket grids
+    const bucketGridCount = this.bucketGrids?.length || 0;
+    if (bucketGridCount > 0) {
+      if (this.version > 13) {
+        bs.writeUInt32(bucketGridCount);
+      }
+      for (const bucketGrid of this.bucketGrids!) {
+        if (this.version > 13) {
+          bs.writeUInt32(bucketGrid.hash!);
+        }
+        bs.writeFloat32(
+          bucketGrid.minX!,
+          bucketGrid.minZ!,
+          bucketGrid.maxX!,
+          bucketGrid.maxZ!,
+          bucketGrid.maxStickoutX!,
+          bucketGrid.maxStickoutZ!,
+          bucketGrid.bucketSizeX!,
+          bucketGrid.bucketSizeZ!
+        );
+        bs.writeUInt16(Math.floor(Math.sqrt(bucketGrid.buckets!.length / 20)));
+        bs.writeUInt8(bucketGrid.isDisabled ? 1 : 0);
+        bs.writeUInt8(bucketGrid.bucketGridFlags!);
+        bs.writeUInt32(Math.floor(bucketGrid.vertices!.length / 12));
+        bs.writeUInt32(Math.floor(bucketGrid.indices!.length / 2));
+        
+        if (!bucketGrid.isDisabled) {
+          for (const vertex of bucketGrid.vertices!) {
+            bs.writeVec3(vertex);
+          }
+          for (const index of bucketGrid.indices!) {
+            bs.writeUInt16(index);
+          }
+          for (const bucketRow of bucketGrid.buckets!) {
+            for (const bucket of bucketRow) {
+              bs.writeFloat32(bucket.maxStickoutX!, bucket.maxStickoutZ!);
+              bs.writeUInt32(bucket.startIndex!, bucket.baseVertex!);
+              bs.writeUInt16(bucket.insideFaceCount!, bucket.stickingOutFaceCount!);
+            }
+          }
+          if ((bucketGrid.bucketGridFlags! & MAPGEOBucketGridFlag.HasFaceVisibilityFlags) !== 0) {
+            for (const faceLayer of bucketGrid.faceLayers!) {
+              bs.writeUInt8(faceLayer);
+            }
+          }
+        }
+      }
+    }
+    
+    // planar reflectors
+    if (this.planarReflectors) {
+      bs.writeUInt32(this.planarReflectors.length);
+      for (const planarReflector of this.planarReflectors) {
+        bs.write_mtx4(planarReflector.transform!);
+        bs.writeVec3(planarReflector.plane![0]);
+        bs.writeVec3(planarReflector.plane![1]);
+        bs.writeVec3(planarReflector.normal!);
+      }
+    }
 
     if (raw) {
       return bs.raw();

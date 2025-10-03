@@ -14,7 +14,7 @@ export { ANM, ANMPose, ANMTrack, ANMErrorMetric } from './formats/anm';
 export { MAPGEO } from './formats/mapgeo';
 export { BIN, BINEntry, BINPatch, BINField, BINType, BINHelper, bin_hash } from './formats/bin';
 export { BNK, BNKObjectType } from './formats/bnk';
-export { WPK } from './formats/wpk';
+export { WPK, WPKWem } from './formats/wpk';
 export { TEX, TEXFormat } from './formats/tex';
 export { WAD, WADChunk, WADCompressionType, wad_hash, guess_extension } from './formats/wad';
 export { Elf, FNV1, FNV1a } from './hash/hash-utils';
@@ -24,7 +24,7 @@ export { RST } from './formats/rst';
 export * as stream from './stream/bin-stream';
 
 // Hash utilities
-export { CACHED_BIN_HASHES } from './hash/hash-utils';
+export { CACHED_BIN_HASHES, initXXHash } from './hash/hash-utils';
 
 // JSON encoder
 export { PRFEncoder, writeJson as write_json, toJson as to_json } from './core/json-encoder';
@@ -41,8 +41,7 @@ export {
   read_bnk,
   read_wpk,
   read_tex,
-  read_wad,
-  read_rst
+  read_wad
 } from './core/readers';
 
 export {
@@ -55,8 +54,7 @@ export {
   write_bin,
   write_bnk,
   write_wpk,
-  write_wad,
-  write_rst
+  write_wad
 } from './core/writers';
 
 // Additional exports for TypeScript-specific functionality

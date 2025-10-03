@@ -14,21 +14,25 @@ export class BinStream {
   private buffer: Buffer;
   private position: number = 0;
   private isWritable: boolean = false;
+  private filePath?: string;
+  private fileMode?: string;
 
-  constructor(buffer: Buffer, writable: boolean = false) {
+  constructor(buffer: Buffer, writable: boolean = false, filePath?: string, fileMode?: string) {
     this.buffer = buffer;
     this.isWritable = writable;
+    this.filePath = filePath;
+    this.fileMode = fileMode;
   }
 
   static fromFile(path: string, mode?: string): BinStream {
     try {
       if (mode === 'wb' || mode === 'w') {
-        // Write mode - create empty writable stream
-        return new BinStream(Buffer.alloc(0), true);
+        // Write mode - create empty writable stream with path
+        return new BinStream(Buffer.alloc(0), true, path, mode);
       } else {
         // Read mode (default)
         const buffer = fs.readFileSync(path);
-        return new BinStream(buffer);
+        return new BinStream(buffer, false, path, mode);
       }
     } catch (error) {
       throw new BinStreamError(`Failed to read file: ${path}`);
@@ -82,7 +86,12 @@ export class BinStream {
   }
 
   close(): void {
-    // No-op in Node.js Buffer implementation
+    // If we have a file path and we're in write mode, write the buffer to the file
+    if (this.filePath && (this.fileMode === 'wb' || this.fileMode === 'w')) {
+      // Write the entire buffer up to the current position
+      const dataToWrite = this.buffer.subarray(0, this.position);
+      fs.writeFileSync(this.filePath, dataToWrite);
+    }
   }
 
   raw(): Buffer {
@@ -103,14 +112,15 @@ export class BinStream {
 
   private expandBuffer(requiredSize: number): void {
     if (requiredSize > this.buffer.length) {
-      const newBuffer = Buffer.alloc(Math.max(requiredSize, this.buffer.length * 2));
+      // Expand to exactly the required size (Python behavior)
+      const newBuffer = Buffer.alloc(requiredSize);
       this.buffer.copy(newBuffer);
       this.buffer = newBuffer;
     }
   }
 
   // Read methods - matching Python API exactly
-  read_fmt(fmt: string, fmt_size?: number): number[] {
+  read_fmt(fmt: string, fmt_size?: number): number[] | boolean[] {
     // Simple format string parser for basic types
     const match = fmt.match(/^<(\d*)([bBhHiIqQfd?])$/);
     if (!match) {
@@ -177,11 +187,11 @@ export class BinStream {
     return result;
   }
 
-  read_b(count: number = 1): number[] {
+  read_b(count: number = 1): boolean[] {
     this.checkBounds(count);
-    const result: number[] = [];
+    const result: boolean[] = [];
     for (let i = 0; i < count; i++) {
-      result.push(this.buffer.readUInt8(this.position) !== 0 ? 1 : 0);
+      result.push(this.buffer.readUInt8(this.position) !== 0);
       this.position += 1;
     }
     return result;
@@ -480,7 +490,7 @@ export class BinStream {
     this.position += values.length;
   }
 
-  write_b(...values: number[]): void {
+  write_b(...values: (boolean | number)[]): void {
     this.ensureWritable();
     this.expandBuffer(this.position + values.length);
     for (const value of values) {
@@ -713,7 +723,7 @@ export class BinStream {
 
   // Legacy method names for backward compatibility
   readBool(count: number = 1): boolean[] {
-    return this.read_b(count).map(v => v !== 0);
+    return this.read_b(count);
   }
 
   writeBool(value: boolean): void {

@@ -9,6 +9,11 @@ export enum SOFlag {
   HasLocalOriginLocatorAndPivot = 2
 }
 
+// Helper function to serialize SOFlag to JSON (matching Python's __json__)
+export function soFlagToJSON(flag: SOFlag): string {
+  return SOFlag[flag];
+}
+
 export class SOError extends Error {
   constructor(message: string) {
     super(message);
@@ -327,7 +332,7 @@ export class SO implements JsonSerializable {
     return {
       signature: this.signature,
       version: this.version,
-      flags: this.flags,
+      flags: this.flags !== undefined ? soFlagToJSON(this.flags) : undefined,
       name: this.name,
       central: this.central,
       pivot: this.pivot,

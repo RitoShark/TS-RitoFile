@@ -53,15 +53,6 @@ export function to_json(obj: SupportedFormat): string {
   return toJson(obj);
 }
 
-// RST convenience functions
-export function write_rst(path: string, rst: RST): void {
-  rst.write(path);
-}
-
-export function write_tex(path: string, tex: TEX): void {
-  tex.write(path);
-}
-
 // SO convenience functions
 export function write_sco(path: string, so: SO): void {
   so.write_sco(path);

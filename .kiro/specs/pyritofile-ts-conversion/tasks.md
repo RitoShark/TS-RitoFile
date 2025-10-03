@@ -7,13 +7,13 @@
   - Include support for all primitive types and complex structures
   - _Requirements: 2.1, 2.2, 2.3, 2.4_
 
-- [x] 1.1 Quality control: Validate BinStream implementation
+- [x] 1.1 Quality control: Validate BinStream implementation with actual game files
 
-  - Compare BinStream output with Python BinStream for all data types
-  - Test edge cases like malformed data and boundary conditions
-  - Verify endianness and byte ordering matches Python exactly
-
-  - _Requirements: 6.1, 6.2, 6.3_
+  - Parse test-files/ashe_skin63.skl with both Python and TypeScript BinStream
+  - Parse test-files/ashe_skin63.skn with both Python and TypeScript BinStream
+  - Compare binary data reading for all primitive types against actual file data
+  - Verify endianness and byte ordering matches Python exactly on real files
+  - _Requirements: 6.1, 6.2, 6.3, 6.4_
 
 - [x] 2. Complete mathematical structures with identical algorithms
 
@@ -89,12 +89,12 @@
   - Include convenience functions (read_tex)
   - _Requirements: 4.1, 4.2, 4.3, 4.4_
 
-- [x] 6.1 Quality control: Validate TEX implementation
+- [x] 6.1 Quality control: Validate TEX implementation with test-files/Ashe_Skin32_R_Mask11.tex
 
-  - Parse texture files and compare with Python output
-  - Test different texture formats and compression types
-  - Verify binary texture data handling
-  - Compare metadata and properties with Python version
+  - Parse test-files/Ashe_Skin32_R_Mask11.tex with both Python and TypeScript
+  - Compare texture format, dimensions, and metadata between implementations
+  - Verify binary texture data is read identically
+  - Test round-trip: read TEX → write TEX → read again, compare with original
   - _Requirements: 6.1, 6.2, 6.3, 6.4_
 
 - [x] 7. Implement SKL format parser with complete joint system
@@ -106,14 +106,12 @@
   - Include convenience functions (read_skl, write_skl)
   - _Requirements: 4.1, 4.2, 4.3, 4.4_
 
-- [x] 7.1 Quality control: Validate SKL implementation
+- [x] 7.1 Quality control: Validate SKL implementation with test-files/ashe_skin63.skl
 
-  - Parse skeleton files and compare joint structures with Python
-  - Test transformation matrix calculations and decomposition
-  - Verify joint hierarchy and parent-child relationships
-  - Compare influence data and bone binding information
-
-  - Test round-trip parsing preserves all data
+  - Parse test-files/ashe_skin63.skl with both Python and TypeScript
+  - Compare joint structures, names, and hierarchy between implementations
+  - Verify transformation matrices match exactly for all joints
+  - Test round-trip: read SKL → write SKL → read again, compare with original
   - _Requirements: 6.1, 6.2, 6.3, 6.4_
 
 - [x] 8. Implement SKN format parser with mesh data
@@ -125,17 +123,13 @@
   - Include convenience functions (read_skn, write_skn)
   - _Requirements: 4.1, 4.2, 4.3, 4.4_
 
-- [x] 8.1 Quality control: Validate SKN implementation
+- [x] 8.1 Quality control: Validate SKN implementation with test-files/ashe_skin63.skn
 
-  - Parse mesh files and compare vertex data with Python
-  - Test submesh structure and material assignments
-  - Verify vertex attributes (position, normal, UV, weights)
-
-  - Compare mesh topology and index buffers
-
-  - Test different mesh formats and versions
-
-  --_Requirements: 6.1, 6.2, 6.3, 6.4_
+  - Parse test-files/ashe_skin63.skn with both Python and TypeScript
+  - Compare vertex count, positions, normals, UVs between implementations
+  - Verify submesh structure and material assignments match exactly
+  - Test round-trip: read SKN → write SKN → read again, compare with original
+  - _Requirements: 6.1, 6.2, 6.3, 6.4_
 
 - [x] 9. Implement SO format parser for static objects
 
@@ -145,16 +139,12 @@
   - Include convenience functions (read_sco, write_sco, read_scb, write_scb)
   - _Requirements: 4.1, 4.2, 4.3, 4.4_
 
-- [x] 9.1 Quality control: Validate SO implementation
+- [x] 9.1 Quality control: Validate SO implementation with test files
 
-  - Parse static object files and compare with Python output
-  - Test both SCO and SCB format variations
-
-  - Verify geometry data and material properties
-
-  - Compare object flags and metadata
-  - Test format conversion between SCO and SCB
-
+  - Parse test-files/annie_panda_fire_head.sco with both Python and TypeScript
+  - Parse test-files/overlaygeo.scb with both Python and TypeScript
+  - Compare geometry data, vertices, and material properties between implementations
+  - Test round-trip parsing for both SCO and SCB formats
   - _Requirements: 6.1, 6.2, 6.3, 6.4_
 
 - [x] 10. Implement complex BIN format parser
@@ -167,17 +157,17 @@
   - Include convenience functions (read_bin, write_bin)
   - _Requirements: 4.1, 4.2, 4.3, 4.4_
 
-- [x] 10.1 Quality control: Validate BIN implementation
+- [x] 10.1 Quality control: Validate BIN implementation with test-files/SirDexal-Archer-Ashe-Custom-Root.bin
 
-  - Parse binary property files and compare with Python output
+  - Parse test-files/SirDexal-Archer-Ashe-Custom-Root.bin with Python and TypeScript
   - Test all BIN data types and complex type combinations
-  - Verify type system handles nested structures correctly
-  - Compare hash resolution and property lookup
-  - Test patch system and entry modifications
-  - Validate legacy format support
+  - Compare all entries, types, and values between implementations
+  - Verify hash resolution and property lookup match exactly
+  - Test round-trip: read BIN → write BIN → read again, compare with original
+  - Validate all BIN data types present in the file are handled correctly
   - _Requirements: 6.1, 6.2, 6.3, 6.4_
 
-- [x] 11. Implement WAD archive format parser with full ZSTD support
+- [x] 11. Implement WAD format parser with full ZSTD support
 
   - Complete WAD class with chunk and compression handling
   - Implement WADChunk class with file entry management
@@ -287,6 +277,9 @@
 - [x] 17. Final integration and comprehensive validation
 
 
+
+
+
   - Run complete test suite against Python reference implementation
   - Perform cross-format compatibility testing
   - Validate memory usage and performance characteristics
@@ -294,12 +287,12 @@
   - Document any remaining differences or limitations
   - _Requirements: 6.1, 6.2, 6.3, 6.4, 7.1, 7.2, 7.3, 7.4_
 
-- [x] 17.1 Quality control: Final comprehensive validation
+- [x] 17.1 Quality control: Final comprehensive validation with all test-files
 
 
-  - Compare entire library API surface with Python version
-  - Test all file formats with real League of Legends game files
-  - Verify round-trip parsing preserves data integrity
-  - Validate TypeScript type definitions are complete and accurate
-  - Confirm all algorithms produce mathematically identical results
-  - _Requirements: 1.1, 1.2, 1.3, 1.4, 5.1, 5.2, 5.3, 5.4_
+  - Run complete test suite on all files in test-files folder
+  - For each file format (SKL, SKN, SCO, SCB, BIN, TEX), verify Python and TypeScript produce identical output
+  - Test round-trip parsing on all test files: read → write → read → compare
+  - Create comparison script that parses files with both implementations and diffs the results
+  - Document any differences found and ensure they are acceptable or fixed
+  - _Requirements: 1.1, 1.2, 1.3, 1.4, 5.1, 5.2, 5.3, 5.4, 6.1, 6.2, 6.3, 6.4_

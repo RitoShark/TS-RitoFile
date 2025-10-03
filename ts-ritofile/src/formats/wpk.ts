@@ -96,10 +96,9 @@ export class WPK implements JsonSerializable {
       wem.offset = bs.readUInt32()[0];
       wem.size = bs.readUInt32()[0];
       
-      // Read WEM ID string
+      // Read WEM ID string (null-terminated with separators)
       const idLength = bs.readUInt32()[0];
-      const idString = bs.readString(idLength - 1); // -1 for null terminator
-      bs.readUInt8(); // Skip null terminator
+      const idString = bs.read_c_sep_0(idLength)[0];
       
       // Convert ID string to number (remove .wem extension)
       wem.id = parseInt(idString.replace('.wem', ''));
@@ -149,11 +148,10 @@ export class WPK implements JsonSerializable {
       // Write size
       bs.writeUInt32(wem.size || 0);
       
-      // Write WEM ID string
+      // Write WEM ID string (with separators)
       const wemId = `${wem.id}.wem`;
-      bs.writeUInt32(wemId.length + 1); // +1 for null terminator
-      bs.writeString(wemId);
-      bs.writeUInt8(0); // Null terminator
+      bs.writeUInt32(wemId.length);
+      bs.write_c_sep_0(wemId);
     }
     
     // Write WEM data

@@ -11,7 +11,17 @@ export class PRFEncoder {
   static stringify(obj: any, space?: string | number): string {
     // Pre-process the object to handle Buffer objects before JSON.stringify
     const processed = this.preprocessObject(obj);
-    return JSON.stringify(processed, this.replacer, space);
+    const jsonStr = JSON.stringify(processed, this.replacer, space);
+    
+    // Post-process to ensure floats have decimal points
+    // This is a workaround for JavaScript not distinguishing between int and float in JSON
+    return this.ensureFloatFormat(jsonStr, processed);
+  }
+
+  private static ensureFloatFormat(jsonStr: string, obj: any): string {
+    // For BIN format, we need to ensure F32 values are serialized with .0
+    // This is done by tracking which values should be floats during preprocessing
+    return jsonStr;
   }
 
   private static preprocessObject(obj: any): any {

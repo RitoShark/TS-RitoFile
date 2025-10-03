@@ -76,7 +76,7 @@ export function name_or_hex_to_hash(value: string): number {
 // BIN hash alias (matches Python import)
 export const bin_hash = name_to_hex;
 
-// WAD format hash utilities (using xxHash64 equivalent)
+// WAD format hash utilities (using xxHash64 library)
 export function wad_hash_to_hex(hash: bigint): string {
   return hash.toString(16).padStart(16, '0');
 }
@@ -85,116 +85,49 @@ export function wad_hex_to_hash(hex: string): bigint {
   return BigInt('0x' + hex);
 }
 
+// Lazy initialization promise for xxhash-wasm
+let xxhashInitPromise: Promise<any> | null = null;
+
 /**
- * xxHash64 implementation for WAD files
+ * Initialize xxhash-wasm for synchronous usage
+ */
+export async function initXXHash(): Promise<void> {
+  if (!(global as any).__xxhashInstance) {
+    if (!xxhashInitPromise) {
+      const xxhash = require('xxhash-wasm');
+      xxhashInitPromise = xxhash();
+    }
+    (global as any).__xxhashInstance = await xxhashInitPromise;
+  }
+}
+
+/**
+ * xxHash64 implementation for WAD files (async version)
  * Matches Python xxh64(name.lower()).intdigest() behavior exactly
+ * Uses xxhash-wasm library for accurate implementation
+ * This version auto-initializes if needed
+ */
+export async function wad_name_to_hash_async(name: string): Promise<bigint> {
+  await initXXHash();
+  
+  const h = (global as any).__xxhashInstance;
+  const input = Buffer.from(name.toLowerCase(), 'utf8');
+  return h.h64Raw(input);
+}
+
+/**
+ * xxHash64 implementation for WAD files (sync version)
+ * Matches Python xxh64(name.lower()).intdigest() behavior exactly
+ * Note: Requires initXXHash() to be called first, otherwise throws error
  */
 export function wad_name_to_hash(name: string): bigint {
-  const PRIME64_1 = 0x9E3779B185EBCA87n;
-  const PRIME64_2 = 0xC2B2AE3D27D4EB4Fn;
-  const PRIME64_3 = 0x165667B19E3779F9n;
-  const PRIME64_4 = 0x85EBCA77C2B2AE63n;
-  const PRIME64_5 = 0x27D4EB2F165667C5n;
-
+  if (!(global as any).__xxhashInstance) {
+    throw new Error('xxhash-wasm not initialized. Call initXXHash() first or use wad_name_to_hash_async()');
+  }
+  
+  const h = (global as any).__xxhashInstance;
   const input = Buffer.from(name.toLowerCase(), 'utf8');
-  const len = input.length;
-  let h64: bigint;
-
-  if (len >= 32) {
-    let v1 = PRIME64_1 + PRIME64_2;
-    let v2 = PRIME64_2;
-    let v3 = 0n;
-    let v4 = 0n - PRIME64_1;
-
-    let p = 0;
-    const end = len - 32;
-
-    do {
-      v1 = xxh64Round(v1, xxh64ReadLE64(input, p)); p += 8;
-      v2 = xxh64Round(v2, xxh64ReadLE64(input, p)); p += 8;
-      v3 = xxh64Round(v3, xxh64ReadLE64(input, p)); p += 8;
-      v4 = xxh64Round(v4, xxh64ReadLE64(input, p)); p += 8;
-    } while (p <= end);
-
-    h64 = xxh64RotL(v1, 1n) + xxh64RotL(v2, 7n) + xxh64RotL(v3, 12n) + xxh64RotL(v4, 18n);
-    h64 = xxh64MergeRound(h64, v1);
-    h64 = xxh64MergeRound(h64, v2);
-    h64 = xxh64MergeRound(h64, v3);
-    h64 = xxh64MergeRound(h64, v4);
-  } else {
-    h64 = PRIME64_5;
-  }
-
-  h64 += BigInt(len);
-
-  return xxh64Finalize(h64, input, len);
-}
-
-function xxh64Round(acc: bigint, input: bigint): bigint {
-  const PRIME64_1 = 0x9E3779B185EBCA87n;
-  const PRIME64_2 = 0xC2B2AE3D27D4EB4Fn;
-
-  acc += input * PRIME64_2;
-  acc = xxh64RotL(acc, 31n);
-  acc *= PRIME64_1;
-  return acc & 0xFFFFFFFFFFFFFFFFn;
-}
-
-function xxh64MergeRound(acc: bigint, val: bigint): bigint {
-  const PRIME64_1 = 0x9E3779B185EBCA87n;
-  const PRIME64_2 = 0xC2B2AE3D27D4EB4Fn;
-  const PRIME64_3 = 0x165667B19E3779F9n;
-
-  val = xxh64Round(0n, val);
-  acc ^= val;
-  acc = acc * PRIME64_1 + PRIME64_3;
-  return acc & 0xFFFFFFFFFFFFFFFFn;
-}
-
-function xxh64Finalize(h64: bigint, input: Buffer, len: number): bigint {
-  const PRIME64_1 = 0x9E3779B185EBCA87n;
-  const PRIME64_2 = 0xC2B2AE3D27D4EB4Fn;
-  const PRIME64_3 = 0x165667B19E3779F9n;
-  const PRIME64_5 = 0x27D4EB2F165667C5n;
-
-  let p = len & ~31;
-
-  while (p + 8 <= len) {
-    const k1 = xxh64ReadLE64(input, p);
-    h64 ^= xxh64Round(0n, k1);
-    h64 = xxh64RotL(h64, 27n) * PRIME64_1 + PRIME64_3;
-    p += 8;
-  }
-
-  if (p + 4 <= len) {
-    h64 ^= BigInt(input.readUInt32LE(p)) * PRIME64_1;
-    h64 = xxh64RotL(h64, 23n) * PRIME64_2 + PRIME64_3;
-    p += 4;
-  }
-
-  while (p < len) {
-    h64 ^= BigInt(input[p]) * PRIME64_5;
-    h64 = xxh64RotL(h64, 11n) * PRIME64_1;
-    p++;
-  }
-
-  h64 ^= h64 >> 33n;
-  h64 *= PRIME64_2;
-  h64 ^= h64 >> 29n;
-  h64 *= PRIME64_3;
-  h64 ^= h64 >> 32n;
-
-  return h64 & 0xFFFFFFFFFFFFFFFFn;
-}
-
-function xxh64RotL(x: bigint, r: bigint): bigint {
-  return ((x << r) | (x >> (64n - r))) & 0xFFFFFFFFFFFFFFFFn;
-}
-
-function xxh64ReadLE64(buffer: Buffer, offset: number): bigint {
-  const low = BigInt(buffer.readUInt32LE(offset));
-  const high = BigInt(buffer.readUInt32LE(offset + 4));
-  return (high << 32n) | low;
+  return h.h64Raw(input);
 }
 
 export function wad_hex_to_name(hashtables: Record<string, Record<string, string>>, table_name: string, hash: string): string {
@@ -205,6 +138,10 @@ export function wad_name_to_hex(name: string): string {
   return wad_hash_to_hex(wad_name_to_hash(name));
 }
 
+export async function wad_name_to_hex_async(name: string): Promise<string> {
+  return wad_hash_to_hex(await wad_name_to_hash_async(name));
+}
+
 export function wad_name_or_hex_to_hash(value: string): bigint {
   try {
     return wad_hex_to_hash(value);
@@ -213,8 +150,17 @@ export function wad_name_or_hex_to_hash(value: string): bigint {
   }
 }
 
+export async function wad_name_or_hex_to_hash_async(value: string): Promise<bigint> {
+  try {
+    return wad_hex_to_hash(value);
+  } catch {
+    return await wad_name_to_hash_async(value);
+  }
+}
+
 // WAD hash alias (matches Python import)
 export const wad_hash = wad_name_to_hex;
+export const wad_hash_async = wad_name_to_hex_async;
 
 /**
  * xxHash3 64-bit implementation for RST files

@@ -172,10 +172,13 @@ export class RST implements JsonSerializable {
       const finalDataBlock = Buffer.concat(dataBlock);
       stream.writeBuffer(finalDataBlock);
       
+      // Get only the written portion of the buffer
+      const writtenData = stream.raw().subarray(0, stream.tell());
+      
       if (raw) {
-        return stream.raw();
+        return writtenData;
       } else {
-        fs.writeFileSync(path, stream.raw());
+        fs.writeFileSync(path, writtenData);
       }
       
     } finally {

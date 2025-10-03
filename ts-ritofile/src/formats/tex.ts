@@ -91,7 +91,7 @@ export class TEX implements JsonSerializable {
       this.unknown2 = bytes[2];
       
       // Python: self.mipmaps, = bs.read_b()
-      this.mipmaps = bs.read_b(1)[0] !== 0;
+      this.mipmaps = bs.read_b(1)[0];
       
       // Read data - exactly matching Python logic
       if (this.mipmaps && [TEXFormat.DXT1, TEXFormat.DXT1_, TEXFormat.DXT5, TEXFormat.RGBA8].includes(this.format)) {

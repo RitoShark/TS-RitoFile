@@ -425,20 +425,24 @@ export class BINField implements JsonSerializable {
 
   toJSON(): any {
     const result: any = {
-      hash: this.hash,
-      type: this.type !== undefined ? BINType[this.type] : undefined,
-      data: this.data
+      hash: this.hash !== undefined ? this.hash : null,
+      type: this.type
     };
 
+    // Match Python's __json__ logic exactly
     if (this.type === BINType.List || this.type === BINType.List2) {
-      result.valueType = this.valueType !== undefined ? BINType[this.valueType] : undefined;
+      result.value_type = this.valueType;
+      result.data = this.data;
     } else if (this.type === BINType.Pointer || this.type === BINType.Embed) {
-      result.hashType = this.hashType;
+      result.hash_type = this.hashType;
+      result.data = this.data;
     } else if (this.type === BINType.Map) {
-      result.keyType = this.keyType !== undefined ? BINType[this.keyType] : undefined;
-      result.valueType = this.valueType !== undefined ? BINType[this.valueType] : undefined;
-    } else if (this.type === BINType.Option) {
-      result.valueType = this.valueType !== undefined ? BINType[this.valueType] : undefined;
+      result.key_type = this.keyType;
+      result.value_type = this.valueType;
+      result.data = this.data;
+    } else {
+      // For all other types (including Option), only include hash, type, and data
+      result.data = this.data;
     }
 
     return result;
@@ -471,7 +475,7 @@ export class BINPatch implements JsonSerializable {
     return {
       hash: this.hash,
       path: this.path,
-      type: this.type !== undefined ? BINType[this.type] : undefined,
+      type: this.type,
       data: this.data
     };
   }
@@ -698,10 +702,12 @@ export class BIN implements JsonSerializable {
       }
 
       // jump around and write sizes
+      const endPosition = bs.tell(); // Save the end position
       for (const [offset, size] of (bs as any).sizeOffsets) {
         bs.seek(offset);
         bs.write_u32(size);
       }
+      bs.seek(endPosition); // Restore position to end
 
       return raw ? bs.raw() : null;
     } finally {
@@ -774,7 +780,7 @@ export class BIN implements JsonSerializable {
     return {
       signature: this.signature,
       version: this.version,
-      isPatch: this.isPatch,
+      is_patch: this.isPatch,
       links: this.links,
       entries: this.entries,
       patches: this.patches
