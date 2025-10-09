@@ -21,10 +21,16 @@ export { Elf, FNV1, FNV1a } from './hash/hash-utils';
 export { RST } from './formats/rst';
 
 // Stream utilities
+export { BinStream } from './stream/bin-stream';
+export { StreamingWriter } from './stream/streaming-writer';
 export * as stream from './stream/bin-stream';
 
 // Hash utilities
 export { CACHED_BIN_HASHES, initXXHash } from './hash/hash-utils';
+export { binHashCache, BINHashCache, BINHashCacheStats } from './hash/bin-hash-cache';
+
+// BIN optimization utilities
+export { BINSizeCalculator } from './formats/bin-size-calculator';
 
 // JSON encoder
 export { PRFEncoder, writeJson as write_json, toJson as to_json } from './core/json-encoder';

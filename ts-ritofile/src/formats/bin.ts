@@ -8,16 +8,16 @@ import { JsonSerializable } from '../core/json-encoder';
 import { Vector } from '../structures/vector';
 import { Matrix4 } from '../structures/matrix4';
 import {
-  hash_to_hex,
   hex_to_hash,
   name_to_hash,
   name_to_hex,
-  name_or_hex_to_hash,
   hex_to_name
 } from '../hash/hash-utils';
+import { binHashCache } from '../hash/bin-hash-cache';
+import { BINSizeCalculator } from './bin-size-calculator';
 
 export function hashToHex(hash: number): string {
-  return hash_to_hex(hash);
+  return binHashCache.hashToHex(hash);
 }
 
 export function hexToHash(hex: string): number {
@@ -37,7 +37,7 @@ export function nameToHex(name: string): string {
 }
 
 export function nameOrHexToHash(value: string): number {
-  return name_or_hex_to_hash(value);
+  return binHashCache.nameOrHexToHash(value);
 }
 
 export enum BINType {
@@ -124,11 +124,11 @@ export class BINHelper {
     [BINType.Mtx4]: (bs: BinStream) => bs.read_mtx4()[0],
     [BINType.RGBA]: (bs: BinStream) => bs.read_u8(4),
     [BINType.String]: (bs: BinStream) => bs.read_s_sized16('utf-8')[0],
-    [BINType.Hash]: (bs: BinStream) => hash_to_hex(bs.read_u32()[0]),
+    [BINType.Hash]: (bs: BinStream) => binHashCache.hashToHex(bs.read_u32()[0]),
     [BINType.File]: (bs: BinStream) => bs.read_u64()[0],
     [BINType.Pointer]: (bs: BinStream) => BINHelper.readPointerOrEmbed(bs, new BINField({ type: BINType.Pointer })),
     [BINType.Embed]: (bs: BinStream) => BINHelper.readPointerOrEmbed(bs, new BINField({ type: BINType.Embed })),
-    [BINType.Link]: (bs: BinStream) => hash_to_hex(bs.read_u32()[0]),
+    [BINType.Link]: (bs: BinStream) => binHashCache.hashToHex(bs.read_u32()[0]),
     [BINType.Flag]: (bs: BinStream) => bs.read_u8()[0],
     [BINType.List]: () => { throw new Error('List should be handled by readListOrList2'); },
     [BINType.List2]: () => { throw new Error('List2 should be handled by readListOrList2'); },
@@ -157,7 +157,7 @@ export class BINHelper {
   }
 
   public static readPointerOrEmbed(bs: BinStream, field: BINField): BINField {
-    field.hashType = hash_to_hex(bs.read_u32()[0]);
+    field.hashType = binHashCache.hashToHex(bs.read_u32()[0]);
     if (field.hashType !== '00000000') {
       bs.pad(4); // size
       const count = bs.read_u16()[0];
@@ -232,7 +232,7 @@ export class BINHelper {
 
   public static readField(bs: BinStream): BINField {
     const field = new BINField({
-      hash: hash_to_hex(bs.read_u32()[0]),
+      hash: binHashCache.hashToHex(bs.read_u32()[0]),
       type: BINHelper.fixType(bs.read_u8()[0])
     });
     return BINHelper.readFieldDict[field.type!](bs, field);
@@ -260,11 +260,11 @@ export class BINHelper {
       bs.write_s_sized16(value, 'utf-8');
       return [null, Buffer.from(value, 'utf-8').length + 2];
     },
-    [BINType.Hash]: (bs: BinStream, value: any) => { bs.write_u32(nameOrHexToHash(value)); return [null, 4]; },
+    [BINType.Hash]: (bs: BinStream, value: any) => { bs.write_u32(binHashCache.nameOrHexToHash(value)); return [null, 4]; },
     [BINType.File]: (bs: BinStream, value: any) => { bs.write_u64(value); return [null, 8]; },
     [BINType.Pointer]: (bs: BinStream, value: any) => BINHelper.writePointerOrEmbed(bs, value),
     [BINType.Embed]: (bs: BinStream, value: any) => BINHelper.writePointerOrEmbed(bs, value),
-    [BINType.Link]: (bs: BinStream, value: any) => { bs.write_u32(nameOrHexToHash(value)); return [null, 4]; },
+    [BINType.Link]: (bs: BinStream, value: any) => { bs.write_u32(binHashCache.nameOrHexToHash(value)); return [null, 4]; },
     [BINType.Flag]: (bs: BinStream, value: any) => { bs.write_u8(value); return [null, 1]; },
     [BINType.List]: () => { throw new Error('List should be handled by writeListOrList2'); },
     [BINType.List2]: () => { throw new Error('List2 should be handled by writeListOrList2'); },
@@ -281,48 +281,93 @@ export class BINHelper {
     return [null, BINHelper.writeValue(bs, field.data, field.type!, false)];
   }
 
-  public static writeListOrList2(bs: BinStream, field: BINField): [null, number] {
+  public static writeListOrList2(bs: BinStream, field: BINField, usePreCalculatedSizes: boolean = false): [null, number] {
     let size = 0;
     bs.write_u8(field.valueType!);
 
-    const returnOffset = bs.tell();
-    bs.write_u32(0); // values size placeholder
-    size += 1 + 4;
-
-    let contentSize = 4;
-    bs.write_u32(field.data.length);
-    for (const value of field.data) {
-      contentSize += BINHelper.writeValue(bs, value, field.valueType!, false);
-    }
-    (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
-    (bs as any).sizeOffsets.push([returnOffset, contentSize]);
-
-    size += contentSize;
-    return [null, size];
-  }
-
-  public static writePointerOrEmbed(bs: BinStream, field: BINField): [null, number] {
-    let size = 0;
-    if (field.hashType === '00000000') {
-      bs.write_u32(0);
-      size += 4;
-    } else {
-      bs.write_u32(nameOrHexToHash(field.hashType!));
-      size += 4;
-
-      const returnOffset = bs.tell();
-      bs.write_u32(0); // size placeholder
-      size += 4;
-
-      let contentSize = 2;
-      bs.write_u16(field.data.length);
+    if (usePreCalculatedSizes) {
+      // Calculate content size (everything after the size field)
+      let contentSize = 4; // count
       for (const value of field.data) {
-        contentSize += BINHelper.writeField(bs, value, true);
+        contentSize += BINSizeCalculator.calculateValueSize(value, field.valueType!);
+      }
+      
+      // Write actual size (not placeholder)
+      bs.write_u32(contentSize);
+      size += 1 + 4;
+      
+      // Write content
+      bs.write_u32(field.data.length);
+      for (const value of field.data) {
+        // Handle Pointer/Embed values specially
+        if (field.valueType === BINType.Pointer || field.valueType === BINType.Embed) {
+          BINHelper.writePointerOrEmbed(bs, value, true);
+        } else {
+          BINHelper.writeValue(bs, value, field.valueType!, false);
+        }
+      }
+      size += contentSize;
+    } else {
+      // Legacy path with seeking
+      const returnOffset = bs.tell();
+      bs.write_u32(0); // values size placeholder
+      size += 1 + 4;
+
+      let contentSize = 4;
+      bs.write_u32(field.data.length);
+      for (const value of field.data) {
+        contentSize += BINHelper.writeValue(bs, value, field.valueType!, false);
       }
       (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
       (bs as any).sizeOffsets.push([returnOffset, contentSize]);
 
       size += contentSize;
+    }
+    return [null, size];
+  }
+
+  public static writePointerOrEmbed(bs: BinStream, field: BINField, usePreCalculatedSizes: boolean = false): [null, number] {
+    let size = 0;
+    if (field.hashType === '00000000') {
+      bs.write_u32(0);
+      size += 4;
+    } else {
+      bs.write_u32(binHashCache.nameOrHexToHash(field.hashType!));
+      size += 4;
+
+      if (usePreCalculatedSizes) {
+        // Calculate content size (everything after the size field)
+        let contentSize = 2; // count
+        for (const subField of field.data) {
+          contentSize += BINSizeCalculator.calculateFieldSize(subField);
+        }
+        
+        // Write actual size (not placeholder)
+        bs.write_u32(contentSize);
+        size += 4;
+        
+        // Write content
+        bs.write_u16(field.data.length);
+        for (const value of field.data) {
+          BINHelper.writeField(bs, value, true, true);
+        }
+        size += contentSize;
+      } else {
+        // Legacy path with seeking
+        const returnOffset = bs.tell();
+        bs.write_u32(0); // size placeholder
+        size += 4;
+
+        let contentSize = 2;
+        bs.write_u16(field.data.length);
+        for (const value of field.data) {
+          contentSize += BINHelper.writeField(bs, value, true);
+        }
+        (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
+        (bs as any).sizeOffsets.push([returnOffset, contentSize]);
+
+        size += contentSize;
+      }
     }
     return [null, size];
   }
@@ -339,62 +384,92 @@ export class BINHelper {
     return [null, size];
   }
 
-  public static writeMap(bs: BinStream, field: BINField): [null, number] {
+  public static writeMap(bs: BinStream, field: BINField, usePreCalculatedSizes: boolean = false): [null, number] {
     let size = 0;
     bs.write_u8(field.keyType!, field.valueType!);
 
-    const returnOffset = bs.tell();
-    bs.write_u32(0); // size placeholder
-    size += 1 + 1 + 4;
+    if (usePreCalculatedSizes) {
+      // Calculate content size (everything after the size field)
+      let contentSize = 4; // count
+      for (const [key, value] of field.data) {
+        const keySize = BINSizeCalculator.calculateValueSize(key, field.keyType!);
+        const valueSize = BINSizeCalculator.calculateValueSize(value, field.valueType!);
+        contentSize += keySize + valueSize;
+      }
+      
+      // Write actual size (not placeholder)
+      bs.write_u32(contentSize);
+      size += 1 + 1 + 4;
+      
+      // Write content
+      bs.write_u32(field.data.length);
+      for (const [key, value] of field.data) {
+        BINHelper.writeValue(bs, key, field.keyType!, false);
+        
+        // Handle Pointer/Embed values specially
+        if (field.valueType === BINType.Pointer || field.valueType === BINType.Embed) {
+          BINHelper.writePointerOrEmbed(bs, value, true);
+        } else {
+          BINHelper.writeValue(bs, value, field.valueType!, false);
+        }
+      }
+      size += contentSize;
+    } else {
+      // Legacy path with seeking
+      const returnOffset = bs.tell();
+      bs.write_u32(0); // size placeholder
+      size += 1 + 1 + 4;
 
-    let contentSize = 4;
-    bs.write_u32(field.data.length);
-    for (const [key, value] of field.data) {
-      contentSize += BINHelper.writeValue(bs, key, field.keyType!, false);
-      contentSize += BINHelper.writeValue(bs, value, field.valueType!, false);
+      let contentSize = 4;
+      bs.write_u32(field.data.length);
+      for (const [key, value] of field.data) {
+        contentSize += BINHelper.writeValue(bs, key, field.keyType!, false);
+        contentSize += BINHelper.writeValue(bs, value, field.valueType!, false);
+      }
+      (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
+      (bs as any).sizeOffsets.push([returnOffset, contentSize]);
+
+      size += contentSize;
     }
-    (bs as any).sizeOffsets = (bs as any).sizeOffsets || [];
-    (bs as any).sizeOffsets.push([returnOffset, contentSize]);
-
-    size += contentSize;
     return [null, size];
   }
 
   // Write field dispatch table
-  private static writeFieldDict: Record<BINType, (bs: BinStream, field: BINField) => [null, number]> = {
-    [BINType.Empty]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Bool]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.I8]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.U8]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.I16]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.U16]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.I32]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.U32]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.I64]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.U64]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.F32]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Vec2]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Vec3]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Vec4]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Mtx4]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.RGBA]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.String]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Hash]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.File]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Link]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.Flag]: (bs, field) => BINHelper.writeBasic(bs, field),
-    [BINType.List]: (bs, field) => BINHelper.writeListOrList2(bs, field),
-    [BINType.List2]: (bs, field) => BINHelper.writeListOrList2(bs, field),
-    [BINType.Pointer]: (bs, field) => BINHelper.writePointerOrEmbed(bs, field),
-    [BINType.Embed]: (bs, field) => BINHelper.writePointerOrEmbed(bs, field),
-    [BINType.Option]: (bs, field) => BINHelper.writeOption(bs, field),
-    [BINType.Map]: (bs, field) => BINHelper.writeMap(bs, field)
+  private static writeFieldDict: Record<BINType, (bs: BinStream, field: BINField, usePreCalculatedSizes: boolean) => [null, number]> = {
+    [BINType.Empty]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Bool]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.I8]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.U8]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.I16]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.U16]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.I32]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.U32]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.I64]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.U64]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.F32]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Vec2]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Vec3]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Vec4]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Mtx4]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.RGBA]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.String]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Hash]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.File]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Link]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.Flag]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.List]: (bs, field, usePreCalc) => BINHelper.writeListOrList2(bs, field, usePreCalc),
+    [BINType.List2]: (bs, field, usePreCalc) => BINHelper.writeListOrList2(bs, field, usePreCalc),
+    [BINType.Pointer]: (bs, field, usePreCalc) => BINHelper.writePointerOrEmbed(bs, field, usePreCalc),
+    [BINType.Embed]: (bs, field, usePreCalc) => BINHelper.writePointerOrEmbed(bs, field, usePreCalc),
+    [BINType.Option]: (bs, field, _usePreCalc) => BINHelper.writeOption(bs, field),
+    [BINType.Map]: (bs, field, usePreCalc) => BINHelper.writeMap(bs, field, usePreCalc)
   };
 
-  public static writeField(bs: BinStream, field: BINField, headerSize: boolean): number {
-    bs.write_u32(nameOrHexToHash(field.hash!));
+  public static writeField(bs: BinStream, field: BINField, headerSize: boolean, usePreCalculatedSizes: boolean = false): number {
+    bs.write_u32(binHashCache.nameOrHexToHash(field.hash!));
     bs.write_u8(field.type!);
-    const size = BINHelper.writeFieldDict[field.type!](bs, field)[1];
+    
+    const size = BINHelper.writeFieldDict[field.type!](bs, field, usePreCalculatedSizes)[1];
     return headerSize ? size + 5 : size;
   }
 }
@@ -591,9 +666,9 @@ export class BIN implements JsonSerializable {
         this.entries = [];
         for (let entryId = 0; entryId < entryCount; entryId++) {
           const entry = new BINEntry();
-          entry.type = hash_to_hex(entryTypes[entryId]);
+          entry.type = binHashCache.hashToHex(entryTypes[entryId]);
           bs.pad(4); // size
-          entry.hash = hash_to_hex(bs.read_u32()[0]);
+          entry.hash = binHashCache.hashToHex(bs.read_u32()[0]);
           const fieldCount = bs.read_u16()[0];
           entry.data = [];
           for (let i = 0; i < fieldCount; i++) {
@@ -609,9 +684,9 @@ export class BIN implements JsonSerializable {
           this.entries = [];
           for (let entryId = 0; entryId < entryCount; entryId++) {
             const entry = new BINEntry();
-            entry.type = hash_to_hex(entryTypes[entryId]);
+            entry.type = binHashCache.hashToHex(entryTypes[entryId]);
             bs.pad(4); // size
-            entry.hash = hash_to_hex(bs.read_u32()[0]);
+            entry.hash = binHashCache.hashToHex(bs.read_u32()[0]);
             const fieldCount = bs.read_u16()[0];
             entry.data = [];
             for (let i = 0; i < fieldCount; i++) {
@@ -632,7 +707,7 @@ export class BIN implements JsonSerializable {
         this.patches = [];
         for (let i = 0; i < patchCount; i++) {
           const patch = new BINPatch();
-          patch.hash = hash_to_hex(bs.read_u32()[0]);
+          patch.hash = binHashCache.hashToHex(bs.read_u32()[0]);
           bs.pad(4); // size
           patch.type = BINHelper.fixType(bs.read_u8()[0]);
           patch.path = bs.read_s_sized16('utf-8')[0];
@@ -666,53 +741,63 @@ export class BIN implements JsonSerializable {
       // entry_types + entries
       bs.write_u32(this.entries.length);
       for (const entry of this.entries) {
-        bs.write_u32(nameOrHexToHash(entry.type!));
+        bs.write_u32(binHashCache.nameOrHexToHash(entry.type!));
       }
 
-      (bs as any).sizeOffsets = []; // this helps to write sizes
+      // Pre-calculate all entry sizes to eliminate seeking
+      const entrySizes: number[] = [];
       for (const entry of this.entries) {
-        const returnOffset = bs.tell();
+        const entrySize = BINSizeCalculator.calculateEntrySize(entry);
+        entrySizes.push(entrySize - 4); // Subtract the size field itself
+      }
 
-        bs.write_u32(0); // size placeholder
-        let entrySize = 4 + 2;
+      // Write entries with pre-calculated sizes (no seeking needed)
+      for (let i = 0; i < this.entries.length; i++) {
+        const entry = this.entries[i];
+        const entrySize = entrySizes[i];
 
-        bs.write_u32(nameOrHexToHash(entry.hash!));
+        bs.write_u32(entrySize); // Write actual size (not placeholder)
+        bs.write_u32(binHashCache.nameOrHexToHash(entry.hash!));
         bs.write_u16(entry.data.length);
         for (const field of entry.data) {
-          entrySize += BINHelper.writeField(bs, field, true);
+          BINHelper.writeField(bs, field, true, true); // Use pre-calculated sizes
         }
-        (bs as any).sizeOffsets.push([returnOffset, entrySize]);
       }
 
       // patches
       if (this.isPatch && this.patches) {
         bs.write_u32(this.patches.length);
+        
+        // Pre-calculate patch sizes
+        const patchSizes: number[] = [];
         for (const patch of this.patches) {
-          bs.write_u32(nameOrHexToHash(patch.hash!));
-
-          const returnOffset = bs.tell();
-          bs.write_u32(0); // size placeholder
-          let patchSize = 1 + 2 + Buffer.from(patch.path!, 'utf-8').length;
-
+          const patchSize = 1 + 2 + Buffer.from(patch.path!, 'utf-8').length;
+          const valueSize = this.calculatePatchValueSize(patch.data, patch.type!);
+          patchSizes.push(patchSize + valueSize);
+        }
+        
+        for (let i = 0; i < this.patches.length; i++) {
+          const patch = this.patches[i];
+          bs.write_u32(binHashCache.nameOrHexToHash(patch.hash!));
+          bs.write_u32(patchSizes[i]); // Write actual size (not placeholder)
           bs.write_u8(patch.type!);
           bs.write_s_sized16(patch.path!, 'utf-8');
-          patchSize += BINHelper.writeValue(bs, patch.data, patch.type!, false);
-          (bs as any).sizeOffsets.push([returnOffset, patchSize]);
+          BINHelper.writeValue(bs, patch.data, patch.type!, false);
         }
       }
-
-      // jump around and write sizes
-      const endPosition = bs.tell(); // Save the end position
-      for (const [offset, size] of (bs as any).sizeOffsets) {
-        bs.seek(offset);
-        bs.write_u32(size);
-      }
-      bs.seek(endPosition); // Restore position to end
 
       return raw ? bs.raw() : null;
     } finally {
       bs.close();
     }
+  }
+
+  /**
+   * Calculate size of a patch value
+   * Helper method for patch size pre-calculation
+   */
+  private calculatePatchValueSize(value: any, valueType: BINType): number {
+    return BINSizeCalculator.calculateValueSize(value, valueType);
   }
 
   public unHash(hashtables?: Record<string, Record<string, string>>): void {

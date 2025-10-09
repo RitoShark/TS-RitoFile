@@ -348,6 +348,9 @@ export class CACHED_BIN_HASHES {
 // Create a default instance for global use (matches Python behavior)
 export const cachedBinHashes = new CACHED_BIN_HASHES();
 
+// Export optimized hash cache
+export { BINHashCache, binHashCache, fnv1a_fast } from './bin-hash-cache';
+
 // Utility function for extension guessing (from WAD format)
 const signatureToExtension: Record<string, string> = {
   'OggS': 'ogg',

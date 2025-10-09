@@ -12,6 +12,9 @@ test_*.py
 BIN_OPTIMIZATION_*.md
 BIN_QUICK_REFERENCE.md
 
+# Kiro IDE
+.kiro/
+
 # Dependencies
 node_modules/
 

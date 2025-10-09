@@ -90,3 +90,10 @@ debug-*.js
 *_reference.json
 python_*_test.py
 test_*.tex
+
+# Benchmark files
+benchmark-*.js
+benchmark-*.ts
+benchmark-results.json
+temp_*.bin
+*_benchmark_output.bin
