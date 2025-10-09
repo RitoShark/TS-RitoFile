@@ -6,6 +6,11 @@ test-*-python-reference.py
 # Test files
 test-*.js
 test-*.py
+test_*.py
+
+# Temporary optimization docs (keep spec docs)
+BIN_OPTIMIZATION_*.md
+BIN_QUICK_REFERENCE.md
 
 # Dependencies
 node_modules/
@@ -13,6 +18,9 @@ node_modules/
 # Build outputs
 dist/
 build/
+*.js
+*.js.map
+!ts-ritofile/src/**/*.test.js
 
 # IDE
 .vscode/
@@ -29,3 +37,6 @@ Thumbs.db
 .env
 .env.local
 .env.test
+
+# Fake test directories
+Fake League Setup for wads/
