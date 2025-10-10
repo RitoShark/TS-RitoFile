@@ -291,11 +291,11 @@ export class BINHelper {
       for (const value of field.data) {
         contentSize += BINSizeCalculator.calculateValueSize(value, field.valueType!);
       }
-      
+
       // Write actual size (not placeholder)
       bs.write_u32(contentSize);
       size += 1 + 4;
-      
+
       // Write content
       bs.write_u32(field.data.length);
       for (const value of field.data) {
@@ -341,11 +341,11 @@ export class BINHelper {
         for (const subField of field.data) {
           contentSize += BINSizeCalculator.calculateFieldSize(subField);
         }
-        
+
         // Write actual size (not placeholder)
         bs.write_u32(contentSize);
         size += 4;
-        
+
         // Write content
         bs.write_u16(field.data.length);
         for (const value of field.data) {
@@ -396,16 +396,16 @@ export class BINHelper {
         const valueSize = BINSizeCalculator.calculateValueSize(value, field.valueType!);
         contentSize += keySize + valueSize;
       }
-      
+
       // Write actual size (not placeholder)
       bs.write_u32(contentSize);
       size += 1 + 1 + 4;
-      
+
       // Write content
       bs.write_u32(field.data.length);
       for (const [key, value] of field.data) {
         BINHelper.writeValue(bs, key, field.keyType!, false);
-        
+
         // Handle Pointer/Embed values specially
         if (field.valueType === BINType.Pointer || field.valueType === BINType.Embed) {
           BINHelper.writePointerOrEmbed(bs, value, true);
@@ -468,7 +468,7 @@ export class BINHelper {
   public static writeField(bs: BinStream, field: BINField, headerSize: boolean, usePreCalculatedSizes: boolean = false): number {
     bs.write_u32(binHashCache.nameOrHexToHash(field.hash!));
     bs.write_u8(field.type!);
-    
+
     const size = BINHelper.writeFieldDict[field.type!](bs, field, usePreCalculatedSizes)[1];
     return headerSize ? size + 5 : size;
   }
@@ -505,7 +505,7 @@ export class BINField implements JsonSerializable {
    */
   static fromJSON(json: any): BINField {
     let data = json.data;
-    
+
     // Recursively convert nested fields for Pointer/Embed types
     if (data !== undefined && data !== null) {
       if (Array.isArray(data)) {
@@ -525,7 +525,7 @@ export class BINField implements JsonSerializable {
         });
       }
     }
-    
+
     return new BINField({
       hash: json.hash,
       type: json.type,
@@ -542,8 +542,8 @@ export class BINField implements JsonSerializable {
       type: this.type
     };
 
-    // Match Python's __json__ logic exactly
-    if (this.type === BINType.List || this.type === BINType.List2) {
+    // Include value_type for List, List2, and Option types
+    if (this.type === BINType.List || this.type === BINType.List2 || this.type === BINType.Option) {
       result.value_type = this.valueType;
       result.data = this.data;
     } else if (this.type === BINType.Pointer || this.type === BINType.Embed) {
@@ -554,7 +554,7 @@ export class BINField implements JsonSerializable {
       result.value_type = this.valueType;
       result.data = this.data;
     } else {
-      // For all other types (including Option), only include hash, type, and data
+      // For all other basic types, only include hash, type, and data
       result.data = this.data;
     }
 
@@ -610,10 +610,10 @@ export class BINEntry implements JsonSerializable {
   } = {}) {
     this.hash = options.hash;
     this.type = options.type;
-    
+
     // Convert plain objects to BINField instances if needed
     if (options.data) {
-      this.data = options.data.map(field => 
+      this.data = options.data.map(field =>
         field instanceof BINField ? field : BINField.fromJSON(field)
       );
     } else {
@@ -654,16 +654,16 @@ export class BIN implements JsonSerializable {
     this.version = options.version;
     this.isPatch = options.isPatch || false;
     this.links = options.links || [];
-    
+
     // Convert plain objects to BINEntry instances if needed
     if (options.entries) {
-      this.entries = options.entries.map(entry => 
+      this.entries = options.entries.map(entry =>
         entry instanceof BINEntry ? entry : new BINEntry(entry)
       );
     } else {
       this.entries = [];
     }
-    
+
     this.patches = options.patches;
   }
 
@@ -822,7 +822,7 @@ export class BIN implements JsonSerializable {
       // patches
       if (this.isPatch && this.patches) {
         bs.write_u32(this.patches.length);
-        
+
         // Pre-calculate patch sizes
         const patchSizes: number[] = [];
         for (const patch of this.patches) {
@@ -830,7 +830,7 @@ export class BIN implements JsonSerializable {
           const valueSize = this.calculatePatchValueSize(patch.data, patch.type!);
           patchSizes.push(patchSize + valueSize);
         }
-        
+
         for (let i = 0; i < this.patches.length; i++) {
           const patch = this.patches[i];
           bs.write_u32(binHashCache.nameOrHexToHash(patch.hash!));
