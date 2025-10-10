@@ -498,6 +498,21 @@ export class BINField implements JsonSerializable {
     this.data = options.data;
   }
 
+  /**
+   * Create a BINField from JSON data
+   * Handles mapping of snake_case JSON fields to camelCase properties
+   */
+  static fromJSON(json: any): BINField {
+    return new BINField({
+      hash: json.hash,
+      type: json.type,
+      hashType: json.hash_type,
+      keyType: json.key_type,
+      valueType: json.value_type,
+      data: json.data
+    });
+  }
+
   toJSON(): any {
     const result: any = {
       hash: this.hash !== undefined ? this.hash : null,
@@ -568,11 +583,19 @@ export class BINEntry implements JsonSerializable {
   constructor(options: {
     hash?: string;
     type?: string;
-    data?: BINField[];
+    data?: BINField[] | any[];
   } = {}) {
     this.hash = options.hash;
     this.type = options.type;
-    this.data = options.data || [];
+    
+    // Convert plain objects to BINField instances if needed
+    if (options.data) {
+      this.data = options.data.map(field => 
+        field instanceof BINField ? field : BINField.fromJSON(field)
+      );
+    } else {
+      this.data = [];
+    }
   }
 
   toJSON(): any {
@@ -601,14 +624,23 @@ export class BIN implements JsonSerializable {
     version?: number;
     isPatch?: boolean;
     links?: string[];
-    entries?: BINEntry[];
+    entries?: BINEntry[] | any[];
     patches?: BINPatch[];
   } = {}) {
     this.signature = options.signature;
     this.version = options.version;
     this.isPatch = options.isPatch || false;
     this.links = options.links || [];
-    this.entries = options.entries || [];
+    
+    // Convert plain objects to BINEntry instances if needed
+    if (options.entries) {
+      this.entries = options.entries.map(entry => 
+        entry instanceof BINEntry ? entry : new BINEntry(entry)
+      );
+    } else {
+      this.entries = [];
+    }
+    
     this.patches = options.patches;
   }
 
