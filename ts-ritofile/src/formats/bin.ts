@@ -501,15 +501,38 @@ export class BINField implements JsonSerializable {
   /**
    * Create a BINField from JSON data
    * Handles mapping of snake_case JSON fields to camelCase properties
+   * Recursively converts nested fields in data arrays
    */
   static fromJSON(json: any): BINField {
+    let data = json.data;
+    
+    // Recursively convert nested fields for Pointer/Embed types
+    if (data !== undefined && data !== null) {
+      if (Array.isArray(data)) {
+        data = data.map((item: any) => {
+          // If item looks like a BINField (has a type property), convert it recursively
+          if (typeof item === 'object' && item !== null && 'type' in item) {
+            return BINField.fromJSON(item);
+          }
+          // For Map types, handle [key, value] pairs where value might be a field
+          if (Array.isArray(item) && item.length === 2) {
+            const [key, value] = item;
+            if (typeof value === 'object' && value !== null && 'type' in value) {
+              return [key, BINField.fromJSON(value)];
+            }
+          }
+          return item;
+        });
+      }
+    }
+    
     return new BINField({
       hash: json.hash,
       type: json.type,
       hashType: json.hash_type,
       keyType: json.key_type,
       valueType: json.value_type,
-      data: json.data
+      data: data
     });
   }
 
