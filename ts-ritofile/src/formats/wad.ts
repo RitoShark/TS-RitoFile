@@ -473,7 +473,8 @@ export class WAD implements JsonSerializable {
         }
         
         // Create a unique key for duplicate detection
-        const checksumKey = `${chunk.checksum}-${chunk.compressedSize}-${chunk.decompressedSize}`;
+        // Use hash instead of checksum since checksum may be 0 for all chunks
+        const checksumKey = `${chunk.hash}-${chunk.compressedSize}-${chunk.decompressedSize}`;
         
         // Check if this chunk is a duplicate
         const existingChunk = checksumMap.get(checksumKey);
