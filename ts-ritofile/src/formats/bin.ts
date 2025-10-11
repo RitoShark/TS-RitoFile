@@ -545,7 +545,24 @@ export class BINField implements JsonSerializable {
     // Include value_type for List, List2, and Option types
     if (this.type === BINType.List || this.type === BINType.List2 || this.type === BINType.Option) {
       result.value_type = this.valueType;
-      result.data = this.data;
+
+      // Special case for Python prop format compatibility:
+      // List of Pointer/Embed types (e.g., list[pointer]) need each item to be
+      // serialized as a full BINField with hash_type and nested data structure.
+      // This matches ritobin's output format where:
+      //   complexEmitterDefinitionData: list[pointer] = {
+      //     VfxEmitterDefinitionData { ... }
+      //   }
+      if ((this.type === BINType.List || this.type === BINType.List2) &&
+        (this.valueType === BINType.Pointer || this.valueType === BINType.Embed)) {
+        // Each item in the list is a BINField with Pointer/Embed structure
+        // Explicitly serialize each BINField item through its toJSON method
+        result.data = Array.isArray(this.data)
+          ? this.data.map((item: any) => item instanceof BINField ? item.toJSON() : item)
+          : this.data;
+      } else {
+        result.data = this.data;
+      }
     } else if (this.type === BINType.Pointer || this.type === BINType.Embed) {
       result.hash_type = this.hashType;
       result.data = this.data;

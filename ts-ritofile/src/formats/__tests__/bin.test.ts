@@ -67,4 +67,69 @@ describe('BIN Format', () => {
     
     expect(bin2.links).toEqual(['link1', 'link2']);
   });
+
+  it('should properly serialize List[Pointer] fields to JSON (Python prop format compatibility)', () => {
+    // This test verifies the special case handling for list[pointer] types
+    // which is critical for Python prop format conversion
+    const { BINField, BINType, BINEntry } = require('../bin');
+    
+    // Create a List[Pointer] field structure similar to:
+    // complexEmitterDefinitionData: list[pointer] = {
+    //   VfxEmitterDefinitionData { rate: embed = ValueFloat { constantValue: f32 = 28 } }
+    // }
+    const listField = new BINField({
+      hash: 'complexEmitterDefinitionData',
+      type: BINType.List,
+      valueType: BINType.Pointer,
+      data: [
+        new BINField({
+          type: BINType.Pointer,
+          hashType: 'VfxEmitterDefinitionData',
+          data: [
+            new BINField({
+              hash: 'rate',
+              type: BINType.Embed,
+              hashType: 'ValueFloat',
+              data: [
+                new BINField({
+                  hash: 'constantValue',
+                  type: BINType.F32,
+                  data: 28
+                })
+              ]
+            })
+          ]
+        })
+      ]
+    });
+
+    // Serialize to JSON string and parse back to get plain objects
+    const jsonString = JSON.stringify(listField);
+    const json = JSON.parse(jsonString);
+    
+    // Verify the structure is correct for Python prop format
+    expect(json.type).toBe(BINType.List);
+    expect(json.value_type).toBe(BINType.Pointer);
+    expect(Array.isArray(json.data)).toBe(true);
+    expect(json.data.length).toBe(1);
+    
+    // Verify the nested Pointer field is properly serialized
+    const pointerItem = json.data[0];
+    expect(pointerItem.type).toBe(BINType.Pointer);
+    // Use the correct property name from toJSON output (snake_case)
+    expect(pointerItem.hash_type).toBe('VfxEmitterDefinitionData');
+    expect(Array.isArray(pointerItem.data)).toBe(true);
+    
+    // Verify the nested Embed field
+    const embedField = pointerItem.data[0];
+    expect(embedField.hash).toBe('rate');
+    expect(embedField.type).toBe(BINType.Embed);
+    expect(embedField.hash_type).toBe('ValueFloat');
+    
+    // Verify the innermost F32 field
+    const f32Field = embedField.data[0];
+    expect(f32Field.hash).toBe('constantValue');
+    expect(f32Field.type).toBe(BINType.F32);
+    expect(f32Field.data).toBe(28);
+  });
 });
