@@ -17,8 +17,13 @@ export { BNK, BNKObjectType } from './formats/bnk';
 export { WPK, WPKWem } from './formats/wpk';
 export { TEX, TEXFormat } from './formats/tex';
 export { WAD, WADChunk, WADCompressionType, wad_hash, guess_extension } from './formats/wad';
-export { Elf, FNV1, FNV1a } from './hash/hash-utils';
+export { Elf, FNV1, FNV1a, sdbm, hashStringLC, hashStringLCAsync, hashString, getHashAlgorithm } from './hash/hash-utils';
 export { RST } from './formats/rst';
+export { INIBIN, InibinEntry, InibinData } from './formats/inibin';
+export { Troy, TroyData } from './formats/troy';
+export { TroybinHashResolver, ihash, flex, rand, getFixDict, resolve } from './formats/troybin-hash-resolver';
+export { PRELOAD, PreloadData } from './formats/preload';
+export { ReleaseManifest, ManifestHeader, ManifestFile, ManifestFolder } from './formats/release-manifest';
 
 // Stream utilities
 export { BinStream } from './stream/bin-stream';
@@ -47,7 +52,8 @@ export {
   read_bnk,
   read_wpk,
   read_tex,
-  read_wad
+  read_wad,
+  read_inibin
 } from './core/readers';
 
 export {
@@ -60,7 +66,8 @@ export {
   write_bin,
   write_bnk,
   write_wpk,
-  write_wad
+  write_wad,
+  write_inibin
 } from './core/writers';
 
 // Additional exports for TypeScript-specific functionality
@@ -69,3 +76,15 @@ export * from './structures/quaternion';
 export * from './structures/matrix4';
 export * from './structures/bounding-box';
 export * from './structures/bounding-sphere';
+export { Color } from './structures/color';
+export { QuantizedQuaternion } from './structures/quantized-quaternion';
+
+// Validation utilities and exceptions
+export { Validator } from './core/validation';
+export {
+  InvalidPropertyTypeException,
+  InvalidFileSignatureException,
+  InvalidFileVersionException,
+  RangeValidationException,
+  BufferTooSmallException
+} from './core/exceptions';
