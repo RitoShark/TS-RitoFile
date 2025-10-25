@@ -48,6 +48,7 @@ export class BINSizeCalculator {
         return 4;
       case BINType.I64:
       case BINType.U64:
+      case BINType.WadChunkLink:
       case BINType.File:
         return 8;
       case BINType.F32:

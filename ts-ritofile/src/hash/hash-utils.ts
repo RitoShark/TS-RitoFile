@@ -351,6 +351,68 @@ export const cachedBinHashes = new CACHED_BIN_HASHES();
 // Export optimized hash cache
 export { BINHashCache, binHashCache, fnv1a_fast } from './bin-hash-cache';
 
+// Export additional hash algorithms
+export { sdbm, hashStringLC, hashStringLCAsync } from './hash-algorithms';
+
+/**
+ * Hash algorithm selection utility
+ * Provides a unified interface for selecting different hash algorithms
+ * 
+ * @param str - String to hash
+ * @param algorithm - Algorithm to use ('elf', 'fnv1', 'fnv1a', 'sdbm')
+ * @returns Hash value as number
+ * 
+ * @example
+ * ```typescript
+ * const hash1 = hashString("example", "fnv1a");
+ * const hash2 = hashString("example", "sdbm");
+ * ```
+ */
+export function hashString(str: string, algorithm: 'elf' | 'fnv1' | 'fnv1a' | 'sdbm' = 'fnv1a'): number {
+  switch (algorithm) {
+    case 'elf':
+      return Elf(str);
+    case 'fnv1':
+      return FNV1(str);
+    case 'fnv1a':
+      return FNV1a(str);
+    case 'sdbm':
+      const { sdbm } = require('./hash-algorithms');
+      return sdbm(str);
+    default:
+      return FNV1a(str);
+  }
+}
+
+/**
+ * Get hash algorithm by name
+ * Returns the hash function for the specified algorithm
+ * 
+ * @param algorithm - Algorithm name ('elf', 'fnv1', 'fnv1a', 'sdbm')
+ * @returns Hash function that takes a string and returns a number
+ * 
+ * @example
+ * ```typescript
+ * const hashFn = getHashAlgorithm("sdbm");
+ * const hash = hashFn("example");
+ * ```
+ */
+export function getHashAlgorithm(algorithm: 'elf' | 'fnv1' | 'fnv1a' | 'sdbm'): (str: string) => number {
+  switch (algorithm) {
+    case 'elf':
+      return Elf;
+    case 'fnv1':
+      return FNV1;
+    case 'fnv1a':
+      return FNV1a;
+    case 'sdbm':
+      const { sdbm } = require('./hash-algorithms');
+      return sdbm;
+    default:
+      return FNV1a;
+  }
+}
+
 // Utility function for extension guessing (from WAD format)
 const signatureToExtension: Record<string, string> = {
   'OggS': 'ogg',

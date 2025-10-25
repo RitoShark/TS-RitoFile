@@ -19,6 +19,7 @@ import {
   parse_extension,
   xxh3_64_intdigest
 } from '../hash/hash-utils';
+import { Validator } from '../core/validation';
 
 // Signature to extension mapping - matches Python exactly
 const signatureToExtension: Record<string, string> = {
@@ -304,6 +305,8 @@ export class WAD implements JsonSerializable {
     try {
       // Read header
       this.signature = bs.read_s(2)[0];
+      
+      // Validate file signature
       if (this.signature !== 'RW') {
         throw new Error(`pyRitoFile: Failed: Read WAD ${path}: Wrong file signature: ${this.signature}`);
       }
@@ -311,9 +314,8 @@ export class WAD implements JsonSerializable {
       const [major, minor] = bs.read_u8(2);
       this.version = parseFloat(`${major}.${minor}`);
       
-      if (major > 3) {
-        throw new Error(`pyRitoFile: Failed: Read WAD ${path}: Unsupported file version: ${this.version}`);
-      }
+      // Validate major version
+      Validator.validateRange(major, 1, 3, 'WAD major version');
 
       let wadChecksum = 0n;
       if (major === 2) {

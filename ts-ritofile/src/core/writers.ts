@@ -121,3 +121,15 @@ export function writeWPK(path: string, wpk: WPK, wemDatas: Buffer[]): void {
 export function write_wpk(path: string, wpk: WPK, wemDatas: Buffer[]): void {
   wpk.write(path, wemDatas);
 }
+
+import { INIBIN } from '../formats/inibin';
+
+// INIBIN convenience functions
+export function writeINIBIN(path: string, inibin: INIBIN): void {
+  inibin.write(path);
+}
+
+// Python-style convenience function
+export function write_inibin(path: string, inibin: INIBIN): void {
+  inibin.write(path);
+}

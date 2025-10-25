@@ -3,6 +3,7 @@
  * Handles League of Legends binary property files
  */
 
+import * as fs from 'fs';
 import { BinStream } from '../stream/bin-stream';
 import { JsonSerializable } from '../core/json-encoder';
 import { Vector } from '../structures/vector';
@@ -815,78 +816,20 @@ export class BIN implements JsonSerializable {
   }
 
   public write(path?: string, raw?: Buffer): Buffer | null {
-    const bs = this.stream(path, 'wb', raw);
+    // Generate buffer using toBuffer()
+    const buffer = this.toBuffer();
 
-    try {
-      // header
-      if (this.isPatch) {
-        bs.write_s('PTCH', 'utf-8');
-        bs.write_u32(1, 0); // patch header
-      }
-      bs.write_s('PROP', 'utf-8');
-      const version = this.version || 3;
-      bs.write_u32(version); // version
-
-      // links (dependencies) - only for version >= 2
-      if (version >= 2) {
-        bs.write_u32(this.links.length);
-        for (const link of this.links) {
-          bs.write_s_sized16(link, 'utf-8');
-        }
-      }
-
-      // entry_types + entries
-      bs.write_u32(this.entries.length);
-      for (const entry of this.entries) {
-        bs.write_u32(binHashCache.nameOrHexToHash(entry.type!));
-      }
-
-      // Pre-calculate all entry sizes to eliminate seeking
-      const entrySizes: number[] = [];
-      for (const entry of this.entries) {
-        const entrySize = BINSizeCalculator.calculateEntrySize(entry);
-        entrySizes.push(entrySize - 4); // Subtract the size field itself
-      }
-
-      // Write entries with pre-calculated sizes (no seeking needed)
-      for (let i = 0; i < this.entries.length; i++) {
-        const entry = this.entries[i];
-        const entrySize = entrySizes[i];
-
-        bs.write_u32(entrySize); // Write actual size (not placeholder)
-        bs.write_u32(binHashCache.nameOrHexToHash(entry.hash!));
-        bs.write_u16(entry.data.length);
-        for (const field of entry.data) {
-          BINHelper.writeField(bs, field, true, true); // Use pre-calculated sizes
-        }
-      }
-
-      // patches
-      if (this.isPatch && this.patches) {
-        bs.write_u32(this.patches.length);
-
-        // Pre-calculate patch sizes
-        const patchSizes: number[] = [];
-        for (const patch of this.patches) {
-          const patchSize = 1 + 2 + Buffer.from(patch.path!, 'utf-8').length;
-          const valueSize = this.calculatePatchValueSize(patch.data, patch.type!);
-          patchSizes.push(patchSize + valueSize);
-        }
-
-        for (let i = 0; i < this.patches.length; i++) {
-          const patch = this.patches[i];
-          bs.write_u32(binHashCache.nameOrHexToHash(patch.hash!));
-          bs.write_u32(patchSizes[i]); // Write actual size (not placeholder)
-          bs.write_u8(patch.type!);
-          bs.write_s_sized16(patch.path!, 'utf-8');
-          BINHelper.writeValue(bs, patch.data, patch.type!, false);
-        }
-      }
-
-      return raw ? bs.raw() : null;
-    } finally {
-      bs.close();
+    // If raw mode, return the buffer
+    if (raw) {
+      return buffer;
     }
+
+    // If path provided, write to file
+    if (path) {
+      fs.writeFileSync(path, buffer);
+    }
+
+    return null;
   }
 
   /**

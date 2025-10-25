@@ -218,3 +218,27 @@ export function read_wpk(path?: string, raw?: Buffer | boolean): WPK {
   wpk.read(path!, raw);
   return wpk;
 }
+
+import { INIBIN } from '../formats/inibin';
+
+// INIBIN convenience functions
+export function readINIBIN(path: string): INIBIN;
+export function readINIBIN(buffer: Buffer): INIBIN;
+export function readINIBIN(pathOrBuffer: string | Buffer): INIBIN {
+  if (typeof pathOrBuffer === 'string') {
+    const inibin = new INIBIN();
+    inibin.read(pathOrBuffer);
+    return inibin;
+  } else {
+    const inibin = new INIBIN();
+    inibin.read(undefined, pathOrBuffer);
+    return inibin;
+  }
+}
+
+// Python-style convenience function
+export function read_inibin(path?: string, raw?: Buffer): INIBIN {
+  const inibin = new INIBIN();
+  inibin.read(path, raw);
+  return inibin;
+}

@@ -42,4 +42,5 @@ Thumbs.db
 .env.test
 
 # Fake test directories
-Fake League Setup for wads/
+Reference-Codes/
+test-files/
