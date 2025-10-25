@@ -15,6 +15,8 @@ import {
 } from '../hash/hash-utils';
 import { binHashCache } from '../hash/bin-hash-cache';
 import { BINSizeCalculator } from './bin-size-calculator';
+import { InvalidPropertyTypeException } from '../core/exceptions';
+import { Validator } from '../core/validation';
 
 export function hashToHex(hash: number): string {
   return binHashCache.hashToHex(hash);
@@ -60,7 +62,8 @@ export enum BINType {
   RGBA = 15,
   String = 16,
   Hash = 17,
-  File = 18,
+  WadChunkLink = 18,
+  File = 18, // Legacy alias for WadChunkLink
   // complex types
   List = 128,
   List2 = 129,
@@ -79,6 +82,16 @@ export class BINHelper {
     if (BINHelper.legacyRead) {
       if (binType >= 129) {
         binType += 1;
+      }
+    } else {
+      // In non-legacy mode, validate that the type is known
+      // This helps detect when we need to fall back to legacy mode
+      const validTypes = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, // basic types
+        128, 129, 130, 131, 132, 133, 134, 135 // complex types
+      ];
+      if (!validTypes.includes(binType)) {
+        throw new InvalidPropertyTypeException(binType);
       }
     }
     return binType as BINType;
@@ -125,7 +138,7 @@ export class BINHelper {
     [BINType.RGBA]: (bs: BinStream) => bs.read_u8(4),
     [BINType.String]: (bs: BinStream) => bs.read_s_sized16('utf-8')[0],
     [BINType.Hash]: (bs: BinStream) => binHashCache.hashToHex(bs.read_u32()[0]),
-    [BINType.File]: (bs: BinStream) => bs.read_u64()[0],
+    [BINType.WadChunkLink]: (bs: BinStream) => bs.read_u64()[0], // Type 18 - handles both WadChunkLink and File (legacy alias)
     [BINType.Pointer]: (bs: BinStream) => BINHelper.readPointerOrEmbed(bs, new BINField({ type: BINType.Pointer })),
     [BINType.Embed]: (bs: BinStream) => BINHelper.readPointerOrEmbed(bs, new BINField({ type: BINType.Embed })),
     [BINType.Link]: (bs: BinStream) => binHashCache.hashToHex(bs.read_u32()[0]),
@@ -219,7 +232,7 @@ export class BINHelper {
     [BINType.RGBA]: (bs, field) => BINHelper.readBasic(bs, field),
     [BINType.String]: (bs, field) => BINHelper.readBasic(bs, field),
     [BINType.Hash]: (bs, field) => BINHelper.readBasic(bs, field),
-    [BINType.File]: (bs, field) => BINHelper.readBasic(bs, field),
+    [BINType.WadChunkLink]: (bs, field) => BINHelper.readBasic(bs, field), // Type 18 - handles both WadChunkLink and File (legacy alias)
     [BINType.Link]: (bs, field) => BINHelper.readBasic(bs, field),
     [BINType.Flag]: (bs, field) => BINHelper.readBasic(bs, field),
     [BINType.List]: (bs, field) => BINHelper.readListOrList2(bs, field),
@@ -261,7 +274,7 @@ export class BINHelper {
       return [null, Buffer.from(value, 'utf-8').length + 2];
     },
     [BINType.Hash]: (bs: BinStream, value: any) => { bs.write_u32(binHashCache.nameOrHexToHash(value)); return [null, 4]; },
-    [BINType.File]: (bs: BinStream, value: any) => { bs.write_u64(value); return [null, 8]; },
+    [BINType.WadChunkLink]: (bs: BinStream, value: any) => { bs.write_u64(value); return [null, 8]; }, // Type 18 - handles both WadChunkLink and File (legacy alias)
     [BINType.Pointer]: (bs: BinStream, value: any) => BINHelper.writePointerOrEmbed(bs, value),
     [BINType.Embed]: (bs: BinStream, value: any) => BINHelper.writePointerOrEmbed(bs, value),
     [BINType.Link]: (bs: BinStream, value: any) => { bs.write_u32(binHashCache.nameOrHexToHash(value)); return [null, 4]; },
@@ -454,7 +467,7 @@ export class BINHelper {
     [BINType.RGBA]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
     [BINType.String]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
     [BINType.Hash]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
-    [BINType.File]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
+    [BINType.WadChunkLink]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field), // Type 18 - handles both WadChunkLink and File (legacy alias)
     [BINType.Link]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
     [BINType.Flag]: (bs, field, _usePreCalc) => BINHelper.writeBasic(bs, field),
     [BINType.List]: (bs, field, usePreCalc) => BINHelper.writeListOrList2(bs, field, usePreCalc),
@@ -655,6 +668,7 @@ export class BIN implements JsonSerializable {
   public signature?: string;
   public version?: number;
   public isPatch: boolean = false;
+  public isLegacy: boolean = false;
   public links: string[] = [];
   public entries: BINEntry[] = [];
   public patches?: BINPatch[];
@@ -663,6 +677,7 @@ export class BIN implements JsonSerializable {
     signature?: string;
     version?: number;
     isPatch?: boolean;
+    isLegacy?: boolean;
     links?: string[];
     entries?: BINEntry[] | any[];
     patches?: BINPatch[];
@@ -670,6 +685,7 @@ export class BIN implements JsonSerializable {
     this.signature = options.signature;
     this.version = options.version;
     this.isPatch = options.isPatch || false;
+    this.isLegacy = options.isLegacy || false;
     this.links = options.links || [];
 
     // Convert plain objects to BINEntry instances if needed
@@ -701,6 +717,8 @@ export class BIN implements JsonSerializable {
     try {
       // header
       this.signature = bs.read_s(4, 'utf-8')[0];
+
+      // Validate file signature
       if (!['PROP', 'PTCH'].includes(this.signature)) {
         throw new Error(`pyRitoFile: Failed: Read BIN ${path}: Wrong file signature: ${this.signature}`);
       }
@@ -715,9 +733,9 @@ export class BIN implements JsonSerializable {
       }
 
       this.version = bs.read_u32()[0];
-      if (![1, 2, 3].includes(this.version)) {
-        throw new Error(`pyRitoFile: Failed: Read BIN ${path}: Unsupported file version: ${this.version}`);
-      }
+
+      // Validate version
+      Validator.validateVersion(this.version, [1, 2, 3]);
 
       // links
       if (this.version >= 2) {
@@ -734,7 +752,9 @@ export class BIN implements JsonSerializable {
       const entryOffset = bs.tell();
 
       try {
-        // read as new bin
+        // Try reading as modern bin format
+        BINHelper.legacyRead = false;
+        this.isLegacy = false;
         this.entries = [];
         for (let entryId = 0; entryId < entryCount; entryId++) {
           const entry = new BINEntry();
@@ -749,10 +769,12 @@ export class BIN implements JsonSerializable {
           this.entries.push(entry);
         }
       } catch (error) {
-        if (error instanceof Error && error.message.includes('ValueError')) {
-          // legacy bin, fall back
+        if (error instanceof InvalidPropertyTypeException) {
+          // Invalid property type detected - this is a legacy bin file
+          // Fall back to legacy mode
           bs.seek(entryOffset);
           BINHelper.legacyRead = true;
+          this.isLegacy = true;
           this.entries = [];
           for (let entryId = 0; entryId < entryCount; entryId++) {
             const entry = new BINEntry();
@@ -768,7 +790,7 @@ export class BIN implements JsonSerializable {
           }
           BINHelper.legacyRead = false;
         } else {
-          // raise any other errors
+          // Re-throw any other errors
           throw error;
         }
       }
@@ -802,12 +824,15 @@ export class BIN implements JsonSerializable {
         bs.write_u32(1, 0); // patch header
       }
       bs.write_s('PROP', 'utf-8');
-      bs.write_u32(this.version || 3); // version
+      const version = this.version || 3;
+      bs.write_u32(version); // version
 
-      // links
-      bs.write_u32(this.links.length);
-      for (const link of this.links) {
-        bs.write_s_sized16(link, 'utf-8');
+      // links (dependencies) - only for version >= 2
+      if (version >= 2) {
+        bs.write_u32(this.links.length);
+        for (const link of this.links) {
+          bs.write_s_sized16(link, 'utf-8');
+        }
       }
 
       // entry_types + entries
@@ -859,6 +884,89 @@ export class BIN implements JsonSerializable {
       }
 
       return raw ? bs.raw() : null;
+    } finally {
+      bs.close();
+    }
+  }
+
+  /**
+   * Write BIN data to an in-memory buffer without disk I/O
+   * This is more efficient than write() when you need a buffer
+   * @returns Buffer containing the serialized BIN data
+   */
+  public toBuffer(): Buffer {
+    const bs = BinStream.create();
+
+    try {
+      // header
+      if (this.isPatch) {
+        bs.write_s('PTCH', 'utf-8');
+        bs.write_u32(1, 0); // patch header
+      }
+      bs.write_s('PROP', 'utf-8');
+      const version = this.version || 3;
+      bs.write_u32(version); // version
+
+      // links (dependencies) - only for version >= 2
+      if (version >= 2) {
+        bs.write_u32(this.links.length);
+        for (const link of this.links) {
+          bs.write_s_sized16(link, 'utf-8');
+        }
+      }
+
+      // entry_types + entries
+      bs.write_u32(this.entries.length);
+      for (const entry of this.entries) {
+        bs.write_u32(binHashCache.nameOrHexToHash(entry.type!));
+      }
+
+      // Pre-calculate all entry sizes to eliminate seeking
+      const entrySizes: number[] = [];
+      for (const entry of this.entries) {
+        const entrySize = BINSizeCalculator.calculateEntrySize(entry);
+        entrySizes.push(entrySize - 4); // Subtract the size field itself
+      }
+
+      // Write entries with pre-calculated sizes (no seeking needed)
+      for (let i = 0; i < this.entries.length; i++) {
+        const entry = this.entries[i];
+        const entrySize = entrySizes[i];
+
+        bs.write_u32(entrySize); // Write actual size (not placeholder)
+        bs.write_u32(binHashCache.nameOrHexToHash(entry.hash!));
+        bs.write_u16(entry.data.length);
+        for (const field of entry.data) {
+          BINHelper.writeField(bs, field, true, true); // Use pre-calculated sizes
+        }
+      }
+
+      // patches
+      if (this.isPatch && this.patches) {
+        bs.write_u32(this.patches.length);
+
+        // Pre-calculate patch sizes
+        const patchSizes: number[] = [];
+        for (const patch of this.patches) {
+          const patchSize = 1 + 2 + Buffer.from(patch.path!, 'utf-8').length;
+          const valueSize = this.calculatePatchValueSize(patch.data, patch.type!);
+          patchSizes.push(patchSize + valueSize);
+        }
+
+        for (let i = 0; i < this.patches.length; i++) {
+          const patch = this.patches[i];
+          bs.write_u32(binHashCache.nameOrHexToHash(patch.hash!));
+          bs.write_u32(patchSizes[i]); // Write actual size (not placeholder)
+          bs.write_u8(patch.type!);
+          bs.write_s_sized16(patch.path!, 'utf-8');
+          BINHelper.writeValue(bs, patch.data, patch.type!, false);
+        }
+      }
+
+      // Get buffer up to current position
+      const buffer = bs.raw();
+      const finalBuffer = buffer.subarray(0, bs.tell());
+      return finalBuffer;
     } finally {
       bs.close();
     }
@@ -938,6 +1046,7 @@ export class BIN implements JsonSerializable {
       signature: this.signature,
       version: this.version,
       is_patch: this.isPatch,
+      is_legacy: this.isLegacy,
       links: this.links,
       entries: this.entries,
       patches: this.patches

@@ -1,6 +1,6 @@
 {
   "name": "ts-ritofile",
-  "version": "1.7.6",
+  "version": "1.7.7",
   "description": "TypeScript library for reading and writing League of Legends game file formats",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
