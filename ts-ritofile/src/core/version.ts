@@ -1,4 +1,4 @@
-export const VERSION = '1.7.6';
+export const VERSION = "1.7.6";
 
 export interface VersionInfo {
   major: number;
@@ -7,7 +7,7 @@ export interface VersionInfo {
 }
 
 export function parseVersion(version: string): VersionInfo {
-  const parts = version.split('.').map(Number);
+  const parts = version.split(".").map(Number);
   return {
     major: parts[0] || 0,
     minor: parts[1] || 0,

@@ -1,0 +1,31 @@
+# Source files
+src/
+tsconfig.json
+.eslintrc.json
+
+# Tests
+**/__tests__/
+*.test.ts
+coverage/
+
+# Development files
+benchmark-test/
+benchmarks/
+scripts/
+docs/
+
+# Build artifacts
+*.tsbuildinfo
+
+# IDE
+.vscode/
+.idea/
+
+# Git
+.git/
+.github/
+.gitignore
+
+# Misc
+*.log
+node_modules/
