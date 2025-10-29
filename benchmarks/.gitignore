@@ -1,0 +1,12 @@
+# Compiled JavaScript files
+*.js
+*.js.map
+*.d.ts
+
+# Benchmark outputs
+baseline.json
+report.html
+temp/
+
+# Node modules (if any)
+node_modules/
