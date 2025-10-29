@@ -1,0 +1,75 @@
+{
+  "name": "ts-ritofile",
+  "version": "2.0.0-beta.1",
+  "description": "High-performance TypeScript library for reading and writing League of Legends game file formats",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "jest",
+    "test:performance": "jest --testPathPattern=performance-regression",
+    "test:validation": "jest --testPathPattern=byte-identical-validation",
+    "test:compatibility": "jest --testPathPattern=backward-compatibility",
+    "lint": "eslint src/**/*.ts",
+    "format": "prettier --write src/**/*.ts",
+    "benchmark": "npm run build && node benchmarks/index.js",
+    "benchmark:bin": "npm run build && node benchmarks/benchmark-bin.js",
+    "benchmark:wad": "npm run build && node benchmarks/benchmark-wad.js",
+    "benchmark:hash": "npm run build && node benchmarks/benchmark-hash.js",
+    "benchmark:memory": "npm run build && node --expose-gc benchmarks/benchmark-memory.js",
+    "benchmark:all": "npm run build && node benchmarks/benchmark-runner.js",
+    "benchmark:baseline": "npm run build && node benchmarks/benchmark-runner.js --save-baseline",
+    "ci:performance": "npm run build && ts-node scripts/ci-performance-check.ts"
+  },
+  "keywords": [
+    "league-of-legends",
+    "riot-games",
+    "game-files",
+    "binary-parser",
+    "skl",
+    "skn",
+    "anm",
+    "bin",
+    "wad"
+  ],
+  "author": "SirDexal",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/jest": "^29.0.0",
+    "@types/node": "^20.19.19",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "jest": "^29.0.0",
+    "prettier": "^3.0.0",
+    "ts-jest": "^29.0.0",
+    "typescript": "^5.0.0"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/src"
+    ],
+    "testMatch": [
+      "**/__tests__/**/*.test.ts"
+    ],
+    "collectCoverageFrom": [
+      "src/**/*.ts",
+      "!src/**/*.d.ts"
+    ]
+  },
+  "dependencies": {
+    "js-xxhash": "^4.0.0",
+    "pako": "^2.1.0",
+    "xxhash-wasm": "^1.1.0",
+    "zstd-napi": "^0.0.12"
+  }
+}

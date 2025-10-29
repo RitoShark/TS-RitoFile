@@ -1,64 +1,46 @@
+# Python test reference files
+test-*-python-reference.py
+*_reference.wad
+*_reference.json
+
+# Test files
+test-*.js
+test-*.py
+test_*.py
+
+# Temporary optimization docs (keep spec docs)
+BIN_OPTIMIZATION_*.md
+BIN_QUICK_REFERENCE.md
+
+# Kiro IDE
+.kiro/
+
 # Dependencies
 node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
 # Build outputs
 dist/
 build/
-*.tsbuildinfo
-.rollup.cache/
-
-# Coverage
-coverage/
-*.lcov
-
-# Environment variables
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+*.js
+*.js.map
+!ts-ritofile/src/**/*.test.js
 
 # IDE
 .vscode/
 .idea/
-*.swp
-*.swo
 
 # OS
 .DS_Store
 Thumbs.db
 
 # Logs
-logs
 *.log
 
-# Runtime data
-pids
-*.pid
-*.seed
-*.pid.lock
+# Environment
+.env
+.env.local
+.env.test
 
-# Optional npm cache directory
-.npm
-
-# Optional eslint cache
-.eslintcache
-
-# Temporary folders
-tmp/
-temp/
-
-# Test outputs and artifacts
-tests/output/
-*.test.js.map
-
-# Editor and IDE specific
-.kiro/cache/
-.kiro/logs/
-
-# Package manager lockfiles (optional - uncomment if you want to ignore)
-# package-lock.json
-# yarn.lock
+# Fake test directories
+Reference-Codes/
+test-files/
