@@ -53,7 +53,7 @@ export { BNK, BNKObjectType } from "./formats/bnk";
 export { WPK, WPKWem } from "./formats/wpk";
 
 // Particle formats
-export { Troy, TroyData } from "./formats/troy";
+export { Troy, type TroyData } from "./formats/troy";
 export {
   TroybinHashResolver,
   ihash,
@@ -64,14 +64,14 @@ export {
 } from "./formats/troybin-hash-resolver";
 
 // Legacy and utility formats
-export { INIBIN, InibinEntry, InibinData } from "./formats/inibin";
+export { INIBIN, type InibinEntry, type InibinData } from "./formats/inibin";
 export { RST } from "./formats/rst";
-export { PRELOAD, PreloadData } from "./formats/preload";
+export { PRELOAD, type PreloadData } from "./formats/preload";
 export {
   ReleaseManifest,
-  ManifestHeader,
-  ManifestFile,
-  ManifestFolder,
+  type ManifestHeader,
+  type ManifestFile,
+  type ManifestFolder,
 } from "./formats/release-manifest";
 
 // ============================================================================
@@ -105,6 +105,7 @@ export {
   write_bin,
   write_bnk,
   write_wpk,
+  write_tex,
   write_wad,
   write_inibin,
 } from "./core/writers";
@@ -178,7 +179,7 @@ export { HexLookupTable } from "./hash/hash-table";
 export {
   binHashCache,
   BINHashCache,
-  BINHashCacheStats,
+  type BINHashCacheStats,
 } from "./hash/bin-hash-cache";
 
 // ============================================================================

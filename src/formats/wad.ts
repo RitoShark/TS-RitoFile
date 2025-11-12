@@ -1128,6 +1128,8 @@ export class WAD implements JsonSerializable {
       { offset: number; chunkIndex: number }
     >();
 
+    let duplicateCount = 0;
+
     for (let i = 0; i < this.chunks.length; i++) {
       const chunk = this.chunks[i];
 
@@ -1145,9 +1147,11 @@ export class WAD implements JsonSerializable {
         // Mark as duplicate and use the same offset
         chunk.duplicated = true;
         chunk.offset = existingChunk.offset;
+        duplicateCount++;
 
-        // Mark the original chunk as duplicated too
-        this.chunks[existingChunk.chunkIndex].duplicated = true;
+        // NOTE: Do NOT mark the original chunk as duplicated!
+        // The original chunk needs to have its data written.
+        // Only this duplicate chunk should be marked as duplicated.
       } else {
         // Not a duplicate, assign new offset
         chunk.duplicated = false;

@@ -254,6 +254,7 @@ This release delivers a comprehensive performance optimization of the entire lib
 - Excessive buffer allocations in BinStream operations
 - Redundant seeking in BIN write operations
 - Inefficient compression context creation in WAD operations
+- **WAD duplicate detection bug** (2024-11-11): Fixed `calculateOffsetsAndDetectDuplicates()` incorrectly marking both original and duplicate chunks as duplicated, causing missing data in repacked WAD files. Now only duplicate chunks are marked, allowing original chunks to be written correctly.
 
 ### Performance Benchmarks
 
@@ -392,6 +393,10 @@ None.
 ### Security
 
 No security-related changes in this release.
+
+### Testing and Validation
+
+Tested with the Quartz Tools suite using real League of Legends game files. All integration tests passed with perfect round-trip data integrity (byte-identical output).
 
 ---
 
