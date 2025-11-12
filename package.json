@@ -41,6 +41,14 @@
   ],
   "author": "SirDexal",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RitoShark/ts-ritofile.git"
+  },
+  "bugs": {
+    "url": "https://github.com/RitoShark/ts-ritofile/issues"
+  },
+  "homepage": "https://github.com/RitoShark/ts-ritofile#readme",
   "devDependencies": {
     "@types/jest": "^29.0.0",
     "@types/node": "^20.19.19",
