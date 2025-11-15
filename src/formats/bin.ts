@@ -1722,11 +1722,15 @@ export class BIN implements JsonSerializable {
   /**
    * Convert BIN to Python prop format (.py file)
    * @param hashtables Optional hash tables for resolving hashes to names
+   * @param indentSize Number of spaces for indentation (default: 2, matching ritobin)
    * @returns Python prop format string
    */
-  toPy(hashtables?: Record<string, Record<string, string>>): string {
+  toPy(
+    hashtables?: Record<string, Record<string, string>>,
+    indentSize: number = 2,
+  ): string {
     const { BINPyFormatter } = require("./bin-py-formatter");
-    const formatter = new BINPyFormatter(hashtables);
+    const formatter = new BINPyFormatter(hashtables, indentSize);
     return formatter.format(
       this.signature || "PROP",
       this.version || 3,

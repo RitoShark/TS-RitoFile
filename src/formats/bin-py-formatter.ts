@@ -10,11 +10,15 @@ import { BINEntry, BINField, BINType } from "./bin";
  * Matches ritobin's .py output format exactly
  */
 export class BINPyFormatter {
-  private readonly INDENT = "    "; // 4 spaces
+  private readonly INDENT: string;
   private hashtables?: Record<string, Record<string, string>>;
 
-  constructor(hashtables?: Record<string, Record<string, string>>) {
+  constructor(
+    hashtables?: Record<string, Record<string, string>>,
+    indentSize: number = 2,
+  ) {
     this.hashtables = hashtables;
+    this.INDENT = " ".repeat(indentSize);
   }
 
   /**
@@ -266,6 +270,23 @@ export class BINPyFormatter {
         }
         return "{ 0, 0, 0, 0 }";
 
+      case BINType.Mtx4:
+        if (Array.isArray(data) && data.length >= 16) {
+          // Format matrix as 4x4 grid (ritobin style)
+          const indent = this.INDENT.repeat(indentLevel + 1);
+          const lines: string[] = ["{"];
+          for (let row = 0; row < 4; row++) {
+            const rowValues = [];
+            for (let col = 0; col < 4; col++) {
+              rowValues.push(this.formatNumber(data[row * 4 + col]));
+            }
+            lines.push(`${indent}${rowValues.join(", ")}`);
+          }
+          lines.push(`${this.INDENT.repeat(indentLevel)}}`);
+          return lines.join("\n");
+        }
+        return "{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }";
+
       case BINType.List:
         return this.formatList(field, indentLevel);
 
@@ -384,10 +405,20 @@ export class BINPyFormatter {
         const key = entry[0];
         const value = entry[1];
 
-        // Format the key (could be hash or string)
+        // Format the key based on key type
         let keyStr: string;
-        if (typeof key === "string") {
-          // Check if it's a hex hash
+        if (field.keyType === BINType.String) {
+          // String keys are quoted
+          keyStr = `"${key}"`;
+        } else if (field.keyType === BINType.Hash || field.keyType === BINType.Link) {
+          // Hash/Link keys: 0x prefix if unresolved, no quotes if resolved
+          if (typeof key === "string" && /^[0-9a-f]{8}$/i.test(key)) {
+            keyStr = `0x${key}`;
+          } else {
+            keyStr = String(key);
+          }
+        } else if (typeof key === "string") {
+          // Fallback: check if it's a hex hash
           if (/^[0-9a-f]{8}$/i.test(key)) {
             keyStr = `0x${key}`;
           } else {
@@ -460,6 +491,14 @@ export class BINPyFormatter {
     // Type name: 0x prefix if unresolved, no quotes if resolved
     const typeName = this.formatTypeOrFieldName(field.hashType || "unknown");
     const data = field.data;
+
+    // Handle null pointers (ritobin compatibility)
+    if (
+      field.type === BINType.Pointer &&
+      (!field.hashType || field.hashType === "00000000")
+    ) {
+      return "null";
+    }
 
     if (!Array.isArray(data) || data.length === 0) {
       return `${typeName} {}`;

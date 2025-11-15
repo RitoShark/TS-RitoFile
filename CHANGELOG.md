@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-beta.3] - 2025-04-27
+
+### Improved
+- **Python PROP Format Enhancements**
+  - Configurable indent size (default: 2 spaces, matching ritobin)
+  - Added proper mtx44 (4x4 matrix) formatting with grid layout
+  - Added null pointer handling for empty pointers
+  - Improved map key formatting based on key type
+  - Better compatibility with ritobin output format
+
 ## [2.0.0-beta.2] - 2025-04-27
 
 ### Added
