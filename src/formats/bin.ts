@@ -358,6 +358,14 @@ export class BINHelper {
     // OPTIMIZATION: Use batch reading for primitive types
     if (this.isPrimitiveType(field.valueType)) {
       field.data = this.readPrimitiveArrayBatch(bs, field.valueType, count);
+      
+      // Convert Vector objects to plain arrays for vec2/vec3/vec4 in lists
+      // This ensures list[vec4] returns [[x,y,z,w], ...] instead of [Vector, ...]
+      if (field.valueType === BINType.Vec2 || 
+          field.valueType === BINType.Vec3 || 
+          field.valueType === BINType.Vec4) {
+        field.data = field.data.map((v: any) => v.toArray());
+      }
     } else {
       // For complex types, read individually
       field.data = [];
@@ -1709,6 +1717,22 @@ export class BIN implements JsonSerializable {
         unHashField(field);
       }
     }
+  }
+
+  /**
+   * Convert BIN to Python prop format (.py file)
+   * @param hashtables Optional hash tables for resolving hashes to names
+   * @returns Python prop format string
+   */
+  toPy(hashtables?: Record<string, Record<string, string>>): string {
+    const { BINPyFormatter } = require("./bin-py-formatter");
+    const formatter = new BINPyFormatter(hashtables);
+    return formatter.format(
+      this.signature || "PROP",
+      this.version || 3,
+      this.links,
+      this.entries,
+    );
   }
 
   toJSON(): any {

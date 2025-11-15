@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-beta.2] - 2025-04-27
+
+### Added
+- **Python PROP Format Support**
+  - Added `toPy()` method to BIN class for converting to Python prop DSL format
+  - New `BINPyFormatter` class for formatting BIN data as .py files
+  - Matches ritobin's output format exactly
+  - Optional hashtables parameter for resolving hashes to names
+
+### Fixed
+- **Vector List Handling**
+  - Fixed `list[vec2]`, `list[vec3]`, and `list[vec4]` to return arrays of arrays instead of arrays of Vector objects
+  - Now returns `[[x,y,z,w], ...]` format for proper serialization
+  - Eliminates need for manual grouping in formatters
+
 ## [2.0.0] - 2024-XX-XX
 
 ### 🚀 Major Performance Overhaul

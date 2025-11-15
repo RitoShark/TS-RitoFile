@@ -33,6 +33,7 @@ export {
   bin_hash,
 } from "./formats/bin";
 export { BINSizeCalculator } from "./formats/bin-size-calculator";
+export { BINPyFormatter } from "./formats/bin-py-formatter";
 
 // Mesh and animation formats
 export { SKL, SKLJoint } from "./formats/skl";
