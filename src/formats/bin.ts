@@ -1727,7 +1727,7 @@ export class BIN implements JsonSerializable {
    */
   toPy(
     hashtables?: Record<string, Record<string, string>>,
-    indentSize: number = 2,
+    indentSize: number = 4,
   ): string {
     const { BINPyFormatter } = require("./bin-py-formatter");
     const formatter = new BINPyFormatter(hashtables, indentSize);

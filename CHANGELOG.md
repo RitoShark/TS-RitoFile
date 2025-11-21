@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2025-11-22
+
+### Added
+- **Complete Python PROP Format Support**
+  - Full hash resolution from hash tables (binentries, bintypes, binfields, binhashes)
+  - list2 type support for BIN format
+  - Map type declarations with proper key/value types (e.g., `map[hash,link]`)
+  - Header and footer comments identifying ts-ritofile output
+
+### Fixed
+- **Python Format Compatibility**
+  - Fixed Vector object formatting in options (vec2/vec3/vec4)
+  - Fixed unresolved hash values to include 0x prefix
+  - Fixed resolved hash values to be properly quoted
+  - Fixed map separator from `:` to `=`
+  - Fixed option[string] values to be quoted
+  - Changed default indentation to 4 spaces (matching ritobin)
+  - Removed console log messages during initialization
+
+### Improved
+- **Hash Resolution**
+  - Multi-table hash lookup (checks both binentries and binhashes for links)
+  - Proper quoting of all resolved hash values
+  - Link type support in type declarations
+
 ## [2.0.0-beta.3] - 2025-04-27
 
 ### Improved

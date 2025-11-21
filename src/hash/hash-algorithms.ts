@@ -56,9 +56,7 @@ async function initializeXXHashOnLoad(): Promise<void> {
     // Store in global for backward compatibility
     (global as any).__xxhashInstance = xxhashInstance;
 
-    if (process.env.NODE_ENV !== "test") {
-      console.log("[ts-ritofile] xxhash-wasm initialized successfully");
-    }
+    // xxhash-wasm initialized successfully
   } catch (error) {
     xxhashFallback = true;
     xxhashInitialized = false;
