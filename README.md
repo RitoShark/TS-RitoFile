@@ -1,7 +1,7 @@
 # ts-ritofile
 
 > **Status: experimental / work-in-progress.** A TypeScript port of the Python
-> [`pyritofile`](https://github.com/Morilli/bin-tools) library for reading and
+> [`pyritofile`](https://github.com/GuiSaiUwU/pyritofile-package) library for reading and
 > writing League of Legends game file formats. Byte-exact round-trip is the goal
 > for each format, proven by tests against real files where fixtures are
 > available — but it is not yet a guarantee for every format/version (see
