@@ -332,13 +332,12 @@ export class SKN implements JsonSerializable {
   /**
    * Used to manually write / read SKN files.
    */
-  stream(path?: string, mode?: string, raw?: Buffer): BinStream {
-    if (raw !== undefined) {
-      if (raw === (true as any)) {
-        return new BinStream(Buffer.alloc(0), true);
-      } else {
-        return new BinStream(raw, mode === "wb");
-      }
+  stream(path?: string, mode?: string, raw?: Buffer | boolean): BinStream {
+    if (raw === true) {
+      return new BinStream(Buffer.alloc(0), true);
+    }
+    if (Buffer.isBuffer(raw)) {
+      return new BinStream(raw, mode === "wb");
     }
     if (path) {
       return BinStream.fromFile(path, mode);
@@ -474,7 +473,7 @@ export class SKN implements JsonSerializable {
    * Exports SKN data to a file or buffer.
    * OPTIMIZED: Uses batch operations, buffer pooling, and optimized serialization for maximum performance
    */
-  write(path?: string, raw?: Buffer): Buffer | void {
+  write(path?: string, raw?: Buffer | boolean): Buffer | void {
     const bs = this.stream(path, "wb", raw);
 
     // Write magic and version

@@ -290,7 +290,9 @@ export class WPK implements JsonSerializable {
     }
     bs.seek(finalPos);
 
-    if (raw !== undefined) {
+    // Match Python's `return bs.raw() if raw else None`: only a truthy raw
+    // returns the buffer. raw === false (or undefined) writes to the file.
+    if (raw) {
       return bs.getBuffer();
     }
 

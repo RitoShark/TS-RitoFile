@@ -11,6 +11,47 @@ export class BinStreamError extends Error {
   }
 }
 
+const f32 = new Float32Array(1);
+const u32 = new Uint32Array(f32.buffer);
+
+/** Decode a 16-bit IEEE-754 half-precision value (as a uint16) to a number. */
+export function halfToFloat(h: number): number {
+  const sign = (h & 0x8000) >> 15;
+  const exp = (h & 0x7c00) >> 10;
+  const frac = h & 0x03ff;
+  if (exp === 0) {
+    // subnormal / zero
+    return (sign ? -1 : 1) * Math.pow(2, -14) * (frac / 1024);
+  }
+  if (exp === 0x1f) {
+    return frac ? NaN : (sign ? -Infinity : Infinity);
+  }
+  return (sign ? -1 : 1) * Math.pow(2, exp - 15) * (1 + frac / 1024);
+}
+
+/** Encode a number to a 16-bit IEEE-754 half-precision value (as a uint16). */
+export function floatToHalf(value: number): number {
+  f32[0] = value;
+  const x = u32[0];
+  const sign = (x >> 16) & 0x8000;
+  let exp = ((x >> 23) & 0xff) - 127 + 15;
+  const frac = x & 0x7fffff;
+
+  if (Number.isNaN(value)) return sign | 0x7e00;
+  if (!Number.isFinite(value)) return sign | 0x7c00;
+  if (exp >= 0x1f) {
+    // overflow to infinity
+    return sign | 0x7c00;
+  }
+  if (exp <= 0) {
+    // subnormal or underflow to zero
+    if (exp < -10) return sign;
+    const mant = (frac | 0x800000) >> (1 - exp);
+    return sign | (mant >> 13);
+  }
+  return sign | (exp << 10) | (frac >> 13);
+}
+
 /**
  * BinStream - Optimized binary stream for reading and writing League of Legends file formats
  *
@@ -21,11 +62,6 @@ export class BinStreamError extends Error {
  * - Batch read/write methods with pre-allocated arrays
  * - Reusable read buffer for temporary operations
  * - Explicit flush control for batched writes
- *
- * REFERENCE IMPLEMENTATIONS ANALYZED:
- * - wadtools (Rust): Buffer management patterns, streaming I/O
- * - LeagueToolkit (C#): BinaryReader/Writer extensions, efficient serialization
- * - lolpytools (Python): struct.unpack patterns, baseline comparison
  */
 export class BinStream {
   // Core stream state
@@ -448,6 +484,24 @@ export class BinStream {
   }
 
   /**
+   * Read `count` little-endian IEEE-754 half-precision (float16) values, each
+   * decoded to a JS number. Used by packed MAPGEO vertex formats ('e').
+   */
+  read_f16(count: number = 1): number[] {
+    this.checkBounds(count * 2);
+    const result: number[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      result[i] = halfToFloat(this.buffer.readUInt16LE(this.position));
+      this.position += 2;
+    }
+    return result;
+  }
+
+  readFloat16(count: number = 1): number[] {
+    return this.read_f16(count);
+  }
+
+  /**
    * Read f64 array with batch optimization
    * OPTIMIZATION: Pre-allocate result array for better performance
    */
@@ -862,22 +916,48 @@ export class BinStream {
     }
   }
 
-  write_i64(...values: bigint[]): void {
+  write_i64(...values: Array<bigint | number | string>): void {
     this.ensureWritable();
     this.expandBuffer(this.position + values.length * 8);
     for (const value of values) {
-      this.buffer.writeBigInt64LE(value, this.position);
+      // Coerce number/string to bigint: 64-bit values survive a JSON round-trip
+      // as numbers or strings (JSON has no bigint), and writeBigInt64LE rejects
+      // anything but a bigint.
+      this.buffer.writeBigInt64LE(
+        typeof value === "bigint" ? value : BigInt(value),
+        this.position,
+      );
       this.position += 8;
     }
   }
 
-  write_u64(...values: bigint[]): void {
+  write_u64(...values: Array<bigint | number | string>): void {
     this.ensureWritable();
     this.expandBuffer(this.position + values.length * 8);
     for (const value of values) {
-      this.buffer.writeBigUInt64LE(value, this.position);
+      this.buffer.writeBigUInt64LE(
+        typeof value === "bigint" ? value : BigInt(value),
+        this.position,
+      );
       this.position += 8;
     }
+  }
+
+  /**
+   * Write `values` as little-endian IEEE-754 half-precision (float16) numbers.
+   * Used by packed MAPGEO vertex formats ('e').
+   */
+  write_f16(...values: number[]): void {
+    this.ensureWritable();
+    this.expandBuffer(this.position + values.length * 2);
+    for (const value of values) {
+      this.buffer.writeUInt16LE(floatToHalf(value), this.position);
+      this.position += 2;
+    }
+  }
+
+  writeFloat16(...values: number[]): void {
+    this.write_f16(...values);
   }
 
   write_f32(...values: number[]): void {

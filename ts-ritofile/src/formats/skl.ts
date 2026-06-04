@@ -170,14 +170,14 @@ export class SKL implements JsonSerializable {
   /**
    * Used to manually write / read SKL files.
    */
-  stream(path?: string, mode?: string, raw?: Buffer): BinStream {
-    if (raw !== undefined) {
-      if (raw === (true as any)) {
-        // the bool True value
-        return new BinStream(Buffer.alloc(0), true);
-      } else {
-        return new BinStream(raw, mode === "wb");
-      }
+  stream(path?: string, mode?: string, raw?: Buffer | boolean): BinStream {
+    if (raw === true) {
+      // raw === true: write into a fresh in-memory buffer
+      return new BinStream(Buffer.alloc(0), true);
+    }
+    if (Buffer.isBuffer(raw)) {
+      // raw is an input buffer to read from (or write into)
+      return new BinStream(raw, mode === "wb");
     }
     if (path) {
       return BinStream.fromFile(path, mode);
@@ -484,7 +484,7 @@ export class SKL implements JsonSerializable {
    * @param raw - Optional buffer to write to (returns buffer if provided)
    * @returns Buffer if raw parameter provided, void otherwise
    */
-  write(path?: string, raw?: Buffer): Buffer | void {
+  write(path?: string, raw?: Buffer | boolean): Buffer | void {
     const bs = this.stream(path, "wb", raw);
 
     // file size, magic, version

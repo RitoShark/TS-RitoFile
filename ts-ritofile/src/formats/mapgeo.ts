@@ -393,8 +393,9 @@ export enum MAPGEOVertexElementFormat {
   BGRA_Packed8888 = 4,
   ZYXW_Packed8888 = 5,
   RGBA_Packed8888 = 6,
-  XYZW_Packed8888 = 7,
-  XY_Float32_2 = 8,
+  XY_Packed1616 = 7,
+  XYZ_Packed161616 = 8,
+  XYZW_Packed16161616 = 9,
 }
 
 export class MAPGEOVertexElement implements JsonSerializable {
@@ -465,8 +466,11 @@ export class MAPGEOHelper {
     [MAPGEOVertexElementFormat.BGRA_Packed8888, ["4B", 4, 4, Array]],
     [MAPGEOVertexElementFormat.ZYXW_Packed8888, ["4B", 4, 4, Array]],
     [MAPGEOVertexElementFormat.RGBA_Packed8888, ["4B", 4, 4, Array]],
-    [MAPGEOVertexElementFormat.XYZW_Packed8888, ["4B", 4, 4, Array]],
-    [MAPGEOVertexElementFormat.XY_Float32_2, ["2f", 8, 2, Vector]],
+    // Packed half-float formats ('e' = IEEE-754 float16). XYZ_Packed161616
+    // reads 4 halves (6 data bytes + 2 padding = 8 bytes), matching pyritofile.
+    [MAPGEOVertexElementFormat.XY_Packed1616, ["2e", 4, 2, Vector]],
+    [MAPGEOVertexElementFormat.XYZ_Packed161616, ["4e", 8, 4, Vector]],
+    [MAPGEOVertexElementFormat.XYZW_Packed16161616, ["4e", 8, 4, Vector]],
   ]);
 
   /**
@@ -483,74 +487,56 @@ export class MAPGEOHelper {
     vertexCount: number,
     formatInfo: Array<[string, number, number, any]>,
   ): number[] {
-    // Calculate total data size and use typed arrays for better performance
-    let totalFloats = 0;
-    let totalBytes = 0;
-    for (const [format, byteSize, itemSize, type] of formatInfo) {
-      if (format.includes("f")) {
-        totalFloats += itemSize * vertexCount;
-      } else if (format.includes("B")) {
-        totalBytes += itemSize * vertexCount;
-      }
+    // The components are stored INTERLEAVED per vertex on disk (all of vertex
+    // 0's elements, then all of vertex 1's, ...). The output array must keep
+    // that interleaving because populateVertexData() walks it sequentially with
+    // a single running index. (A previous version split floats and bytes into
+    // two separate regions and concatenated them, which desynchronized every
+    // vertex buffer that mixed float and packed-byte elements — i.e. almost all
+    // of them, since vertex colour is BGRA_Packed8888.)
+    let perVertex = 0;
+    for (const [, , itemSize] of formatInfo) {
+      perVertex += itemSize;
     }
+    const vertexData: number[] = new Array(perVertex * vertexCount);
+    let idx = 0;
 
-    // Pre-allocate typed arrays for better performance
-    const floatData = totalFloats > 0 ? new Float32Array(totalFloats) : null;
-    const byteData = totalBytes > 0 ? new Uint8Array(totalBytes) : null;
-    let floatIndex = 0;
-    let byteIndex = 0;
-
-    // Read vertex data in batches for better performance
-    const batchSize = 1000; // Process 1000 vertices at a time
-    for (
-      let batchStart = 0;
-      batchStart < vertexCount;
-      batchStart += batchSize
-    ) {
-      const batchEnd = Math.min(batchStart + batchSize, vertexCount);
-      const batchCount = batchEnd - batchStart;
-
-      for (let v = 0; v < batchCount; v++) {
-        for (const [format, byteSize, itemSize, type] of formatInfo) {
-          if (format === "f") {
-            const values = bs.readFloat32(1);
-            floatData![floatIndex++] = values[0];
-          } else if (format === "2f") {
-            const values = bs.readFloat32(2);
-            floatData![floatIndex++] = values[0];
-            floatData![floatIndex++] = values[1];
-          } else if (format === "3f") {
-            const values = bs.readFloat32(3);
-            floatData![floatIndex++] = values[0];
-            floatData![floatIndex++] = values[1];
-            floatData![floatIndex++] = values[2];
-          } else if (format === "4f") {
-            const values = bs.readFloat32(4);
-            floatData![floatIndex++] = values[0];
-            floatData![floatIndex++] = values[1];
-            floatData![floatIndex++] = values[2];
-            floatData![floatIndex++] = values[3];
-          } else if (format === "4B") {
-            const values = bs.readUInt8(4);
-            byteData![byteIndex++] = values[0];
-            byteData![byteIndex++] = values[1];
-            byteData![byteIndex++] = values[2];
-            byteData![byteIndex++] = values[3];
-          }
+    for (let v = 0; v < vertexCount; v++) {
+      for (const [format, byteSize, itemSize, type] of formatInfo) {
+        if (format === "f") {
+          vertexData[idx++] = bs.readFloat32(1)[0];
+        } else if (format === "2f") {
+          const values = bs.readFloat32(2);
+          vertexData[idx++] = values[0];
+          vertexData[idx++] = values[1];
+        } else if (format === "3f") {
+          const values = bs.readFloat32(3);
+          vertexData[idx++] = values[0];
+          vertexData[idx++] = values[1];
+          vertexData[idx++] = values[2];
+        } else if (format === "4f") {
+          const values = bs.readFloat32(4);
+          vertexData[idx++] = values[0];
+          vertexData[idx++] = values[1];
+          vertexData[idx++] = values[2];
+          vertexData[idx++] = values[3];
+        } else if (format === "4B") {
+          const values = bs.readUInt8(4);
+          vertexData[idx++] = values[0];
+          vertexData[idx++] = values[1];
+          vertexData[idx++] = values[2];
+          vertexData[idx++] = values[3];
+        } else if (format === "2e") {
+          const values = bs.read_f16(2);
+          vertexData[idx++] = values[0];
+          vertexData[idx++] = values[1];
+        } else if (format === "4e") {
+          const values = bs.read_f16(4);
+          vertexData[idx++] = values[0];
+          vertexData[idx++] = values[1];
+          vertexData[idx++] = values[2];
+          vertexData[idx++] = values[3];
         }
-      }
-    }
-
-    // Combine float and byte data into a single array for compatibility
-    const vertexData: number[] = [];
-    if (floatData) {
-      for (let i = 0; i < floatData.length; i++) {
-        vertexData.push(floatData[i]);
-      }
-    }
-    if (byteData) {
-      for (let i = 0; i < byteData.length; i++) {
-        vertexData.push(byteData[i]);
       }
     }
 
@@ -1418,6 +1404,8 @@ export class MAPGEO implements JsonSerializable {
           for (let j = 0; j < count; j++) {
             if (type === "f") {
               bs.writeFloat32(vertexValues[valueIndex++]);
+            } else if (type === "e") {
+              bs.writeFloat16(vertexValues[valueIndex++]);
             } else if (type === "B") {
               bs.writeUInt8(vertexValues[valueIndex++]);
             }
@@ -1832,6 +1820,8 @@ export class MAPGEO implements JsonSerializable {
             for (let j = 0; j < count; j++) {
               if (type === "f") {
                 writer.writeFloat32(vertexValues[valueIndex++]);
+              } else if (type === "e") {
+                writer.writeFloat16(vertexValues[valueIndex++]);
               } else if (type === "B") {
                 writer.writeUInt8(vertexValues[valueIndex++]);
               }

@@ -16,12 +16,6 @@
  * - Pre-computed hex lookup tables for fast hash-to-hex conversion
  * - Direct function calls instead of dynamic lookups
  * - Optimized hot paths for most common operations (FNV1a, xxHash64)
- *
- * Reference implementations analyzed:
- * - wadtools (Rust): Native xxHash usage, efficient buffer handling
- * - LeagueToolkit (C#): Stack allocation for small strings, type handler caching
- * - lolpytools (Python): Baseline implementation for correctness validation
- * - Leischii (JavaScript): Web-optimized patterns for browser compatibility
  */
 
 // ============================================================================
@@ -101,10 +95,13 @@ export function FNV1(s: string): number {
   let h = 0x811c9dc5; // FNV offset basis
 
   for (let i = 0; i < lower.length; i++) {
-    h = ((h * 0x01000193) ^ lower.charCodeAt(i)) >>> 0; // FNV prime
+    // Multiply by FNV prime then XOR. Use Math.imul for true 32-bit
+    // wrapping multiply — plain `*` is IEEE-754 double and loses the
+    // low bits once h*prime exceeds 2^53, producing wrong hashes.
+    h = Math.imul(h, 0x01000193) ^ lower.charCodeAt(i);
   }
 
-  return h;
+  return h >>> 0;
 }
 
 /**
@@ -140,10 +137,15 @@ export function FNV1a(s: string): number {
   let h = 0x811c9dc5; // FNV offset basis
 
   for (let i = 0; i < lower.length; i++) {
-    h = ((h ^ lower.charCodeAt(i)) * 0x01000193) >>> 0; // XOR then multiply
+    // XOR with the character, then multiply by the FNV prime. Use
+    // Math.imul for a true 32-bit wrapping multiply; plain `*` is a
+    // double-precision multiply that drops low bits past 2^53 and
+    // yields the wrong hash for nearly every multi-character string.
+    h ^= lower.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
   }
 
-  return h;
+  return h >>> 0;
 }
 
 // ============================================================================
@@ -262,11 +264,15 @@ export function name_to_hex(name: string): string {
  * ```
  */
 export function name_or_hex_to_hash(value: string): number {
-  try {
-    return hex_to_hash(value);
-  } catch {
-    return name_to_hash(value);
+  // Treat the value as a raw hash only when it is exactly 8 hex digits
+  // (the canonical form hashtables/ritobin emit). parseInt() never throws
+  // and happily parses a leading-hex prefix (e.g. "deadbeefXYZ" -> 0xdeadbeef
+  // or "mName" -> NaN), so guarding on the full-string regex is required to
+  // avoid mis-classifying real property names as hashes.
+  if (/^[0-9a-fA-F]{8}$/.test(value)) {
+    return parseInt(value, 16) >>> 0;
   }
+  return name_to_hash(value);
 }
 
 /**
@@ -311,8 +317,13 @@ export function wad_hash_to_hex(hash: bigint): string {
  * console.log(hash); // 81985529216486895n
  * ```
  */
+const U64_MASK = (1n << 64n) - 1n;
+
 export function wad_hex_to_hash(hex: string): bigint {
-  return BigInt("0x" + hex);
+  // Mask to 64 bits so an over-long hex token can never produce a value that
+  // overflows write_u64 (which throws on out-of-range bigints). Mirrors the
+  // Python reference's int(hex, 16) truncated to the u64 path-hash width.
+  return BigInt("0x" + hex) & U64_MASK;
 }
 
 /**
@@ -457,12 +468,14 @@ export async function wad_name_to_hex_async(name: string): Promise<string> {
  * const hash2 = wad_name_or_hex_to_hash("assets/file.skn"); // Hashed as path
  * ```
  */
+/** A WAD path hash is exactly 16 hex digits (a u64). Anything else is a path. */
+const WAD_HEX_RE = /^[0-9a-fA-F]{16}$/;
+
 export function wad_name_or_hex_to_hash(value: string): bigint {
-  try {
+  if (WAD_HEX_RE.test(value)) {
     return wad_hex_to_hash(value);
-  } catch {
-    return wad_name_to_hash(value);
   }
+  return wad_name_to_hash(value);
 }
 
 /**
@@ -482,11 +495,10 @@ export function wad_name_or_hex_to_hash(value: string): bigint {
 export async function wad_name_or_hex_to_hash_async(
   value: string,
 ): Promise<bigint> {
-  try {
+  if (WAD_HEX_RE.test(value)) {
     return wad_hex_to_hash(value);
-  } catch {
-    return await wad_name_to_hash_async(value);
   }
+  return await wad_name_to_hash_async(value);
 }
 
 /**

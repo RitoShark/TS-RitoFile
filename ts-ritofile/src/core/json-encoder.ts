@@ -18,6 +18,39 @@ export interface JsonSerializable {
 }
 
 /**
+ * Marker wrapper for a value that must be serialized as a floating-point number,
+ * i.e. with an explicit decimal point even when it is integral. JavaScript has a
+ * single number type, so `1.0` and `1` are indistinguishable; Python's json
+ * module emits `1.0` for floats. Wrap a value in `RitoFloat` (via {@link float})
+ * so the encoder reproduces that ritobin/pyritofile-compatible output.
+ */
+export class RitoFloat {
+  constructor(public readonly value: number) {}
+}
+
+/** Convenience constructor for {@link RitoFloat}. */
+export function float(value: number): RitoFloat {
+  return new RitoFloat(value);
+}
+
+/**
+ * Format a number the way Python's `repr(float)` / json.dump does: integral
+ * values gain a trailing `.0`, everything else uses the shortest round-trip
+ * representation (which JS `Number.prototype.toString` already provides).
+ */
+export function formatFloat(num: number): string {
+  if (!isFinite(num)) {
+    return "null";
+  }
+  const s = num.toString();
+  // Add ".0" only when there is no decimal point and no exponent.
+  if (s.indexOf(".") === -1 && s.indexOf("e") === -1 && s.indexOf("E") === -1) {
+    return s + ".0";
+  }
+  return s;
+}
+
+/**
  * Pre-computed hex lookup table for fast buffer-to-hex conversion
  * OPTIMIZATION: Eliminates repeated string operations in hot path
  */
@@ -87,13 +120,17 @@ export class PRFEncoder {
    * Uses optimized internal implementation
    */
   static stringify(obj: any, space?: string | number): string {
-    // Pre-process the object to handle Buffer objects before JSON.stringify
     const processed = this.preprocessObject(obj);
-    const jsonStr = JSON.stringify(processed, this.replacer, space);
 
-    // Post-process to ensure floats have decimal points
-    // This is a workaround for JavaScript not distinguishing between int and float in JSON
-    return this.ensureFloatFormat(jsonStr, processed);
+    // Use the buffer-based encoder so RitoFloat markers render with a trailing
+    // ".0" (JSON.stringify cannot distinguish 1 from 1.0). The native path is
+    // only used when no indentation is requested, where float fidelity is moot.
+    if (!space) {
+      return JSON.stringify(processed, this.replacer);
+    }
+    const chunks: string[] = [];
+    this.encodeValue(processed, chunks, space, 0);
+    return chunks.join("");
   }
 
   /**
@@ -173,6 +210,9 @@ export class PRFEncoder {
     } else if (typeof value === "number") {
       // OPTIMIZATION: Fast number encoding
       chunks.push(this.encodeNumber(value));
+    } else if (value instanceof RitoFloat) {
+      // Force float formatting (trailing .0) for ritobin/pyritofile parity.
+      chunks.push(formatFloat(value.value));
     } else if (typeof value === "string") {
       chunks.push(JSON.stringify(value));
     } else if (Array.isArray(value)) {

@@ -9,10 +9,10 @@ tsconfig.json
 coverage/
 
 # Development files
-benchmark-test/
-benchmarks/
-scripts/
 docs/
+examples/
+BUGS.md
+CONTRIBUTING.md
 
 # Build artifacts
 *.tsbuildinfo

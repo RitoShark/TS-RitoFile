@@ -5,7 +5,7 @@
 
 import * as fs from "fs";
 import { BinStream } from "../stream/bin-stream";
-import { JsonSerializable } from "../core/json-encoder";
+import { JsonSerializable, RitoFloat } from "../core/json-encoder";
 import { Vector } from "../structures/vector";
 import { Matrix4 } from "../structures/matrix4";
 import {
@@ -78,6 +78,51 @@ export enum BINType {
   Option = 133,
   Map = 134,
   Flag = 135,
+}
+
+/**
+ * The BIN value types whose components are IEEE-754 floats and therefore must be
+ * serialized with a trailing ".0" to match pyritofile/ritobin JSON output.
+ * (RGBA is excluded — it is four 0-255 byte channels, i.e. integers.)
+ */
+const FLOAT_BIN_TYPES = new Set<BINType>([
+  BINType.F32,
+  BINType.Vec2,
+  BINType.Vec3,
+  BINType.Vec4,
+  BINType.Mtx4,
+]);
+
+/**
+ * Wrap the float components of a single value (of the given leaf type) in
+ * RitoFloat markers so the JSON encoder emits them with a decimal point.
+ * Non-float types and unexpected shapes are returned unchanged.
+ */
+function markBinFloatValue(type: BINType, value: any): any {
+  if (value === null || value === undefined) return value;
+  if (type === BINType.F32) {
+    return typeof value === "number" ? new RitoFloat(value) : value;
+  }
+  if (
+    type === BINType.Vec2 ||
+    type === BINType.Vec3 ||
+    type === BINType.Vec4 ||
+    type === BINType.Mtx4
+  ) {
+    // Stored as a Vector/Matrix instance or a plain number[]; normalize to an
+    // array of components and wrap each.
+    let arr: number[] | undefined;
+    if (Array.isArray(value)) {
+      arr = value as number[];
+    } else if (typeof value.toArray === "function") {
+      arr = value.toArray();
+    } else if (typeof value.toJSON === "function") {
+      const j = value.toJSON();
+      if (Array.isArray(j)) arr = j;
+    }
+    if (arr) return arr.map((n) => new RitoFloat(n));
+  }
+  return value;
 }
 
 export class BINHelper {
@@ -519,8 +564,11 @@ export class BINHelper {
     (bs: BinStream, value: any) => [null, number]
   > = {
     [BINType.Empty]: (bs: BinStream, value: any) => {
+      // Empty writes 3 u16 values (6 bytes); report the real size so the entry
+      // size header matches the bytes written (the Python reference reports 0
+      // here, which would under-count the entry).
       bs.write_u16(...value);
-      return [null, 0];
+      return [null, 6];
     },
     [BINType.Bool]: (bs: BinStream, value: any) => {
       bs.write_b(value);
@@ -1250,6 +1298,15 @@ export class BINField implements JsonSerializable {
               item instanceof BINField ? item.toJSON() : item,
             )
           : this.data;
+      } else if (
+        this.valueType !== undefined &&
+        FLOAT_BIN_TYPES.has(this.valueType) &&
+        Array.isArray(this.data)
+      ) {
+        // List/List2/Option of a float type: mark each element's components.
+        result.data = this.data.map((item: any) =>
+          markBinFloatValue(this.valueType!, item),
+        );
       } else {
         result.data = this.data;
       }
@@ -1259,7 +1316,25 @@ export class BINField implements JsonSerializable {
     } else if (this.type === BINType.Map) {
       result.key_type = this.keyType;
       result.value_type = this.valueType;
-      result.data = this.data;
+      // Mark float values in the map (keys are hashes/strings/ints, never float).
+      if (
+        this.valueType !== undefined &&
+        FLOAT_BIN_TYPES.has(this.valueType) &&
+        this.data &&
+        typeof this.data === "object"
+      ) {
+        const marked: any = Array.isArray(this.data) ? [] : {};
+        const vt = this.valueType;
+        for (const [k, v] of Object.entries(this.data)) {
+          marked[k] = markBinFloatValue(vt, v);
+        }
+        result.data = marked;
+      } else {
+        result.data = this.data;
+      }
+    } else if (this.type !== undefined && FLOAT_BIN_TYPES.has(this.type)) {
+      // Scalar float leaf types (F32, Vec2/3/4, Mtx4).
+      result.data = markBinFloatValue(this.type, this.data);
     } else {
       // For all other basic types, only include hash, type, and data
       result.data = this.data;
@@ -1510,7 +1585,7 @@ export class BIN implements JsonSerializable {
     }
   }
 
-  public write(path?: string, raw?: Buffer): Buffer | null {
+  public write(path?: string, raw?: Buffer | boolean): Buffer | null {
     // Generate buffer using toBuffer()
     const buffer = this.toBuffer();
 

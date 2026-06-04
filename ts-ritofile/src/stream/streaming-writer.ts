@@ -3,6 +3,7 @@ import { Vector } from "../structures/vector";
 import { Quaternion } from "../structures/quaternion";
 import { Matrix4 } from "../structures/matrix4";
 import { globalBufferPool } from "../core/buffer-pool";
+import { floatToHalf } from "./bin-stream";
 
 export class StreamingWriterError extends Error {
   constructor(message: string) {
@@ -342,6 +343,19 @@ export class StreamingWriter {
     const buffer = Buffer.alloc(values.length * 4);
     for (let i = 0; i < values.length; i++) {
       buffer.writeFloatLE(values[i], i * 4);
+    }
+    this.write(buffer);
+  }
+
+  /**
+   * Writes one or more IEEE-754 half-precision (float16) numbers (little-endian).
+   * Used by packed MAPGEO vertex formats ('e').
+   */
+  writeFloat16(...values: number[]): void {
+    this.ensureOpen();
+    const buffer = Buffer.alloc(values.length * 2);
+    for (let i = 0; i < values.length; i++) {
+      buffer.writeUInt16LE(floatToHalf(values[i]), i * 2);
     }
     this.write(buffer);
   }

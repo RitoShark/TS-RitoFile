@@ -1,17 +1,10 @@
 /**
- * Additional hash algorithms for League of Legends file formats
- * Based on reference implementations from LeagueToolkit and RustyLeague
+ * Additional hash algorithms for League of Legends file formats.
  *
- * Enhanced with:
+ * Features:
  * - Automatic xxhash-wasm initialization on module load
- * - Global caching of xxHash instance for maximum performance
- * - Fallback detection with performance warnings
- * - Optimized hot paths for hash computation
- *
- * Performance optimizations inspired by:
- * - LeagueToolkit (C#): Stack allocation for small strings, efficient UTF-8 encoding
- * - wadtools (Rust): Uses native xxhash via league-toolkit dependency
- * - lolpytools (Python): Simple xxhash library usage as baseline
+ * - Global caching of the xxHash instance
+ * - Fallback detection
  */
 
 // ============================================================================

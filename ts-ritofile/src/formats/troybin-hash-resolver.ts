@@ -1,6 +1,6 @@
 /**
  * Troybin Hash Resolver - Particle system hash resolution
- * Based on lolpytools troybin_fix.py reference implementation
+ * Legacy particle-hash resolution; no pyritofile reference exists.
  * Resolves particle system property hashes to human-readable names
  *
  * Optimizations:

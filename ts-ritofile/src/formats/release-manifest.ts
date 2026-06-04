@@ -1,473 +1,468 @@
 /**
- * Release Manifest format implementation
- * Parser for release manifest files that track game version and file metadata
- * Based on lolpytools reference implementation
+ * RMAN (release manifest) format implementation.
  *
- * OPTIMIZATIONS APPLIED:
- * - Buffer pooling for temporary data buffers
- * - Batch reading for folder and file entries
- * - Optimized MD5 hex conversion with lookup table
- * - Efficient folder hierarchy building
- * - Reduced memory allocations during parsing
+ * A `.manifest` file is a small header followed by a zstd-compressed FlatBuffer
+ * body. The body contains four tables — bundles (each with chunks), files,
+ * directories, and a locale/platform flag table. Full file paths are rebuilt by
+ * walking each file's directory chain; file bodies are reconstructed by
+ * concatenating the decompressed contents of their ordered chunk ids, which are
+ * located inside CDN bundles.
+ *
+ * This is a reader. (The previous implementation in this file parsed a different,
+ * legacy "RLSM" release-manifest layout and could not read any modern RMAN file.)
  */
 
-import { BinStream } from "../stream/bin-stream";
+import * as fs from "fs";
+import * as zstd from "zstd-napi";
 import { JsonSerializable } from "../core/json-encoder";
-import { Validator } from "../core/validation";
-import { globalBufferPool } from "../core/buffer-pool";
 
-/**
- * Interface for manifest header
- */
-export interface ManifestHeader {
-  magic: string;
-  majorVersion: number;
-  minorVersion: number;
-  projectNameIndex: number;
-  releaseVersion: number;
+const RMAN_MAGIC = "RMAN";
+// magic(4) + major(1) + minor(1) + flags(2) + offset(4) + compressedSize(4)
+// + manifestId(8) + uncompressedSize(4)
+const HEADER_LEN = 28;
+
+export interface RMANChunk {
+  id: bigint;
+  compressedSize: number;
+  uncompressedSize: number;
 }
 
-/**
- * Interface for manifest file entry
- */
-export interface ManifestFile {
-  path: string;
-  version: string;
-  md5: string;
-  sizeRaw: number;
-  sizeCompressed: number;
-  date: bigint;
-  deployMode: number;
+export interface RMANBundle {
+  id: bigint;
+  chunks: RMANChunk[];
 }
 
-/**
- * Interface for manifest folder structure
- */
-export interface ManifestFolder {
-  nameIndex: number;
+export interface RMANDirectory {
+  id: bigint;
+  parentId: bigint | null;
   name: string;
-  parent: ManifestFolder | null;
-  subFolders: ManifestFolder[];
-  files: ManifestFile[];
+}
+
+export interface RMANFlag {
+  id: number;
+  name: string;
+}
+
+/** File-entry fields the reader preserves verbatim but does not interpret. */
+export interface RMANFileExtra {
+  field5: number | null;
+  field6: number | null;
+  field8: number | null;
+  field10: number | null;
+  field11: number | null;
+}
+
+export interface RMANFileEntry {
+  id: bigint;
+  name: string;
+  size: number;
+  directoryId: bigint | null;
+  chunkIds: bigint[];
+  link: string | null;
+  permissions: number;
+  flagsMask: bigint | null;
+  extra: RMANFileExtra;
+}
+
+export interface RMANChunkRange {
+  bundleId: bigint;
+  chunkId: bigint;
+  offsetInBundle: number;
+  compressedSize: number;
+  uncompressedSize: number;
 }
 
 /**
- * Pre-computed hex lookup table for fast MD5 conversion
- * OPTIMIZATION: Eliminates repeated string concatenation
+ * Bounds-checked walker over the decompressed FlatBuffer body. RMAN uses signed
+ * self-relative offsets and a vtable per table; the cursor tracks a position
+ * into the body and every read validates the range before slicing.
  */
-const HEX_LOOKUP: string[] = (() => {
-  const table: string[] = new Array(256);
-  for (let i = 0; i < 256; i++) {
-    table[i] = i.toString(16).padStart(2, "0");
+class FlatCursor {
+  constructor(
+    public readonly body: Buffer,
+    public offset: number,
+  ) {}
+
+  private slice(at: number, n: number): Buffer {
+    if (at < 0 || n < 0) throw new Error("RMAN: negative offset");
+    const end = at + n;
+    if (end > this.body.length) throw new Error("RMAN: read past end of body");
+    return this.body.subarray(at, end);
   }
-  return table;
-})();
+
+  readSlice(n: number): Buffer {
+    const s = this.slice(this.offset, n);
+    this.offset += n;
+    return s;
+  }
+
+  skip(n: number): void {
+    const next = this.offset + n;
+    if (next < 0) throw new Error("RMAN: negative offset");
+    this.offset = next;
+  }
+
+  readU8(): number {
+    return this.readSlice(1)[0];
+  }
+
+  readI32(): number {
+    return this.readSlice(4).readInt32LE(0);
+  }
+
+  readU32(): number {
+    return this.readSlice(4).readUInt32LE(0);
+  }
+
+  readU64(): bigint {
+    return this.readSlice(8).readBigUInt64LE(0);
+  }
+
+  /** Read a self-relative i32 offset; return the absolute body offset. */
+  readOffset(): number {
+    const base = this.offset;
+    return base + this.readI32();
+  }
+
+  /** Follow a self-relative offset into a fresh cursor. */
+  subcursor(): FlatCursor {
+    return new FlatCursor(this.body, this.readOffset());
+  }
+
+  /** Resolve this entry's vtable and expose its indexed fields. */
+  fields(): Fields {
+    const entry = this.offset;
+    const vtableRel = this.readI32();
+    const vtable = entry - vtableRel + 4;
+    return new Fields(this.body, vtable, entry);
+  }
+}
 
 /**
- * ReleaseManifest class for parsing release manifest files
- * Supports folder hierarchy and file metadata tracking
+ * Indexed-field view of one FlatBuffer table. `vtable` points past the two u16
+ * header entries to the field-offset array; each field's u16 slot is its byte
+ * offset from `entry`, where 0 means the field is absent.
  */
+class Fields {
+  constructor(
+    private readonly body: Buffer,
+    private readonly vtable: number,
+    private readonly entry: number,
+  ) {}
+
+  private at(absolute: number, n: number): Buffer {
+    if (absolute < 0 || n < 0) throw new Error("RMAN: negative offset");
+    const end = absolute + n;
+    if (end > this.body.length) throw new Error("RMAN: read past end of body");
+    return this.body.subarray(absolute, end);
+  }
+
+  private fieldOffset(field: number): number {
+    const at = this.vtable + 2 * field;
+    return this.at(at, 2).readUInt16LE(0);
+  }
+
+  private fieldAt(field: number): number | null {
+    const o = this.fieldOffset(field);
+    return o === 0 ? null : this.entry + o;
+  }
+
+  getU8(field: number): number | null {
+    const at = this.fieldAt(field);
+    return at === null ? null : this.at(at, 1)[0];
+  }
+
+  getU16(field: number): number | null {
+    const at = this.fieldAt(field);
+    return at === null ? null : this.at(at, 2).readUInt16LE(0);
+  }
+
+  getU32(field: number): number | null {
+    const at = this.fieldAt(field);
+    return at === null ? null : this.at(at, 4).readUInt32LE(0);
+  }
+
+  getU64(field: number): bigint | null {
+    const at = this.fieldAt(field);
+    return at === null ? null : this.at(at, 8).readBigUInt64LE(0);
+  }
+
+  /** Cursor that a field's self-relative offset points to. */
+  offsetCursor(field: number): FlatCursor | null {
+    const at = this.fieldAt(field);
+    if (at === null) return null;
+    const c = new FlatCursor(this.body, at);
+    return new FlatCursor(this.body, c.readOffset());
+  }
+
+  /** Follow a field's offset to a length-prefixed UTF-8 string. */
+  getStr(field: number): string | null {
+    const c = this.offsetCursor(field);
+    if (c === null) return null;
+    const len = c.readI32();
+    return c.readSlice(len).toString("utf-8");
+  }
+}
+
+function parseTable<T>(
+  body: Buffer,
+  offset: number,
+  parse: (c: FlatCursor) => T,
+): T[] {
+  const cursor = new FlatCursor(body, offset);
+  const count = cursor.readU32();
+  const out: T[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(parse(cursor.subcursor()));
+  }
+  return out;
+}
+
+function parseChunks(cursor: FlatCursor): RMANChunk[] {
+  const count = cursor.readU32();
+  const out: RMANChunk[] = [];
+  for (let i = 0; i < count; i++) {
+    const fields = cursor.subcursor().fields();
+    const id = fields.getU64(0);
+    const compressedSize = fields.getU32(1);
+    const uncompressedSize = fields.getU32(2);
+    if (id === null || compressedSize === null || uncompressedSize === null) {
+      throw new Error("RMAN: malformed chunk");
+    }
+    out.push({ id, compressedSize, uncompressedSize });
+  }
+  return out;
+}
+
+function parseBundle(cursor: FlatCursor): RMANBundle {
+  const fields = cursor.fields();
+  const id = fields.getU64(0);
+  if (id === null) throw new Error("RMAN: malformed bundle id");
+  const chunkCursor = fields.offsetCursor(1);
+  const chunks = chunkCursor ? parseChunks(chunkCursor) : [];
+  return { id, chunks };
+}
+
+/**
+ * Flag-table entries use a fixed body layout: a self-relative vtable pointer
+ * (i32), three reserved bytes, the flag id (u8) at entry offset 7, then a
+ * self-relative offset (i32) to the length-prefixed name at offset 8.
+ */
+function parseFlag(cursor: FlatCursor): RMANFlag {
+  cursor.skip(4);
+  cursor.skip(3);
+  const id = cursor.readU8();
+  const nameCursor = cursor.subcursor();
+  const len = nameCursor.readI32();
+  const name = nameCursor.readSlice(len).toString("utf-8");
+  return { id, name };
+}
+
+function parseChunkIds(cursor: FlatCursor): bigint[] {
+  const count = cursor.readU32();
+  const out: bigint[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(cursor.readU64());
+  }
+  return out;
+}
+
+function parseFile(cursor: FlatCursor): RMANFileEntry {
+  const fields = cursor.fields();
+  const id = fields.getU64(0);
+  const size = fields.getU32(2);
+  const name = fields.getStr(3);
+  if (id === null || size === null || name === null) {
+    throw new Error("RMAN: malformed file entry");
+  }
+  const chunkCursor = fields.offsetCursor(7);
+  const chunkIds = chunkCursor ? parseChunkIds(chunkCursor) : [];
+  const link = fields.getStr(9);
+  return {
+    id,
+    name,
+    size,
+    directoryId: fields.getU64(1),
+    chunkIds,
+    link: link && link.length > 0 ? link : null,
+    permissions: fields.getU8(12) ?? 0,
+    flagsMask: fields.getU64(4),
+    extra: {
+      field5: fields.getU32(5),
+      field6: fields.getU32(6),
+      field8: fields.getU32(8),
+      field10: fields.getU32(10),
+      field11: fields.getU16(11),
+    },
+  };
+}
+
+function parseDirectory(cursor: FlatCursor): RMANDirectory {
+  const fields = cursor.fields();
+  const name = fields.getStr(2);
+  if (name === null) throw new Error("RMAN: malformed directory name");
+  return {
+    id: fields.getU64(0) ?? 0n,
+    parentId: fields.getU64(1),
+    name,
+  };
+}
+
 export class ReleaseManifest implements JsonSerializable {
-  public header: ManifestHeader;
-  public folders: ManifestFolder[];
-  public files: Map<string, ManifestFile>;
-  private nameTable: string[];
+  public version: [number, number] = [0, 0];
+  public flags = 0;
+  public manifestId = 0n;
+  public bundles: RMANBundle[] = [];
+  public files: RMANFileEntry[] = [];
+  public directories: RMANDirectory[] = [];
+  public fileFlags: RMANFlag[] = [];
 
-  constructor() {
-    this.header = {
-      magic: "",
-      majorVersion: 0,
-      minorVersion: 0,
-      projectNameIndex: 0,
-      releaseVersion: 0,
-    };
-    this.folders = [];
-    this.files = new Map<string, ManifestFile>();
-    this.nameTable = [];
+  /** Read an RMAN manifest from a file path or a raw buffer. */
+  read(path?: string, raw?: Buffer): this {
+    const buf = raw ?? fs.readFileSync(path as string);
+    return this.fromBuffer(buf);
   }
 
-  /**
-   * Read release manifest file from path or buffer
-   * Parses the complete manifest structure including folders, files, and name table
-   *
-   * @param path - File path to read from
-   * @param raw - Optional buffer to read from instead of file
-   */
-  read(path: string, raw?: Buffer): void {
-    const bs = raw ? BinStream.fromBuffer(raw) : BinStream.fromFile(path, "rb");
-
-    // Step 1: Validate RLSM magic signature
-    const magic = bs.read_s(4)[0];
-    Validator.validateFileSignature(Buffer.from(magic, "ascii"), "RLSM");
-
-    // Step 2: Parse manifest header (20 bytes total)
-    this.header = {
-      magic, // 4 bytes: "RLSM"
-      majorVersion: bs.read_u32()[0], // 4 bytes: Major version
-      minorVersion: bs.read_u32()[0], // 4 bytes: Minor version
-      projectNameIndex: bs.read_u32()[0], // 4 bytes: Index into name table
-      releaseVersion: bs.read_u32()[0], // 4 bytes: Release version number
-    };
-
-    // Step 3: Read folder structures
-    // OPTIMIZATION: Batch read folder entries with pre-allocated array
-    const folderCount = bs.read_u32()[0];
-    const rawFolders: Array<{
-      nameIndex: number;
-      parentIndex: number;
-      subFolderStartIndex: number;
-      subFolderCount: number;
-      fileStartIndex: number;
-      fileCount: number;
-    }> = [];
-
-    // Pre-allocate array for better performance
-    rawFolders.length = folderCount;
-
-    // Each folder entry is 24 bytes (6 x u32)
-    for (let i = 0; i < folderCount; i++) {
-      rawFolders[i] = {
-        nameIndex: bs.read_u32()[0], // Index into name table
-        parentIndex: bs.read_u32()[0], // Parent folder index (0xFFFFFFFF = root)
-        subFolderStartIndex: bs.read_u32()[0], // Starting index of subfolders
-        subFolderCount: bs.read_u32()[0], // Number of subfolders
-        fileStartIndex: bs.read_u32()[0], // Starting index of files
-        fileCount: bs.read_u32()[0], // Number of files in this folder
-      };
+  fromBuffer(buf: Buffer): this {
+    const magic = buf.subarray(0, 4).toString("utf-8");
+    if (magic !== RMAN_MAGIC) {
+      throw new Error(
+        `pyRitoFile: Failed: Read RMAN: Wrong file signature: ${magic}`,
+      );
     }
-
-    // Step 4: Read file entries
-    // OPTIMIZATION: Batch read file entries with buffer pooling for MD5 data
-    const fileCount = bs.read_u32()[0];
-    const rawFiles: Array<{
-      nameIndex: number;
-      versionIndex: number;
-      md5: string;
-      sizeRaw: number;
-      sizeCompressed: number;
-      date: bigint;
-      deployMode: number;
-      folderIndex: number;
-    }> = [];
-
-    // Pre-allocate array for better performance
-    rawFiles.length = fileCount;
-
-    // Acquire buffer for MD5 reading from pool
-    const md5Buffer = globalBufferPool.acquire(16);
-
-    try {
-      // Each file entry is 48 bytes (2 x u32 + 16 bytes MD5 + 4 x u32 + u64)
-      for (let i = 0; i < fileCount; i++) {
-        const nameIndex = bs.read_u32()[0]; // File name index
-        const versionIndex = bs.read_u32()[0]; // Version string index
-
-        // Read MD5 hash (16 bytes) and convert to hex string
-        // OPTIMIZATION: Use pre-computed hex lookup table for fast conversion
-        const md5Bytes = bs.read_u8(16);
-        let md5 = "";
-        for (let j = 0; j < 16; j++) {
-          md5 += HEX_LOOKUP[md5Bytes[j]];
-        }
-
-        const sizeRaw = bs.read_u32()[0]; // Uncompressed size
-        const sizeCompressed = bs.read_u32()[0]; // Compressed size
-        const date = bs.read_u64()[0]; // File timestamp
-        const deployMode = bs.read_u32()[0]; // Deployment mode flags
-        const folderIndex = bs.read_u32()[0]; // Parent folder index
-
-        rawFiles[i] = {
-          nameIndex,
-          versionIndex,
-          md5,
-          sizeRaw,
-          sizeCompressed,
-          date,
-          deployMode,
-          folderIndex,
-        };
-      }
-    } finally {
-      // Return buffer to pool for reuse
-      globalBufferPool.release(md5Buffer);
+    const major = buf.readUInt8(4);
+    const minor = buf.readUInt8(5);
+    if (major !== 2) {
+      throw new Error(
+        `pyRitoFile: Failed: Read RMAN: Unsupported version: ${major}.${minor}`,
+      );
     }
+    this.version = [major, minor];
+    this.flags = buf.readUInt16LE(6);
+    const offset = buf.readUInt32LE(8);
+    const compressedSize = buf.readUInt32LE(12);
+    this.manifestId = buf.readBigUInt64LE(16);
+    // uncompressedSize at 24 (u32) — informational; not needed for decode.
 
-    // Step 5: Read name table (string pool)
-    // OPTIMIZATION: Pre-allocate name table array
-    const nameTableCount = bs.read_u32()[0];
-    this.nameTable = new Array(nameTableCount);
-
-    // Each name is prefixed with its length (u32) followed by the string bytes
-    for (let i = 0; i < nameTableCount; i++) {
-      const nameLength = bs.read_u32()[0];
-      const name = bs.read_s(nameLength)[0];
-      this.nameTable[i] = name;
+    if (offset < HEADER_LEN) {
+      throw new Error("RMAN: body offset overlaps header");
     }
+    const compressed = buf.subarray(offset, offset + compressedSize);
+    const body = zstd.decompress(compressed);
 
-    // Step 6: Build folder hierarchy from raw data
-    this.folders = this.buildFolderHierarchy(rawFolders);
-
-    // Step 7: Build complete file paths and populate files map
-    this.buildFilePaths(rawFolders, rawFiles);
-
-    // Close the stream
-    bs.close();
+    this.parseBody(body);
+    return this;
   }
 
-  /**
-   * Build folder hierarchy from raw folder data
-   * Links folders to their parents and subfolder
-   * OPTIMIZATION: Pre-allocate arrays and minimize object creation
-   *
-   * @param rawFolders - Raw folder data from file
-   * @returns Array of root folders
-   */
-  private buildFolderHierarchy(
-    rawFolders: Array<{
-      nameIndex: number;
-      parentIndex: number;
-      subFolderStartIndex: number;
-      subFolderCount: number;
-      fileStartIndex: number;
-      fileCount: number;
-    }>,
-  ): ManifestFolder[] {
-    const folderCount = rawFolders.length;
+  private parseBody(body: Buffer): void {
+    const root = new FlatCursor(body, 0);
+    const headerLen = root.readI32();
+    root.skip(headerLen);
 
-    // Pre-allocate all folder objects
-    const allFolders: ManifestFolder[] = new Array(folderCount);
+    const bundlesOff = root.readOffset();
+    const flagsOff = root.readOffset();
+    const filesOff = root.readOffset();
+    const dirsOff = root.readOffset();
 
-    // Create all folder objects first
-    for (let i = 0; i < folderCount; i++) {
-      const raw = rawFolders[i];
-      allFolders[i] = {
-        nameIndex: raw.nameIndex,
-        name: this.nameTable[raw.nameIndex] || "",
-        parent: null,
-        subFolders: [],
-        files: [],
-      };
+    this.bundles = parseTable(body, bundlesOff, parseBundle);
+    this.fileFlags = parseTable(body, flagsOff, parseFlag);
+    this.files = parseTable(body, filesOff, parseFile);
+    this.directories = parseTable(body, dirsOff, parseDirectory);
+  }
+
+  private dirPath(id: bigint, byId: Map<bigint, RMANDirectory>): string {
+    const parts: string[] = [];
+    let current = byId.get(id);
+    const seen = new Set<bigint>();
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      if (current.name.length > 0) parts.push(current.name);
+      const pid = current.parentId;
+      current = pid !== null && pid !== current.id ? byId.get(pid) : undefined;
     }
+    parts.reverse();
+    return parts.join("/");
+  }
 
-    // Link folders to parents and build hierarchy
-    const rootFolders: ManifestFolder[] = [];
+  /** Full file paths paired with their extracted size. */
+  filePaths(): Array<{ path: string; size: number }> {
+    const byId = new Map<bigint, RMANDirectory>();
+    for (const d of this.directories) byId.set(d.id, d);
 
-    for (let i = 0; i < folderCount; i++) {
-      const raw = rawFolders[i];
-      const folder = allFolders[i];
-
-      // Link to parent
-      if (raw.parentIndex !== 0xffffffff && raw.parentIndex < folderCount) {
-        folder.parent = allFolders[raw.parentIndex];
-        allFolders[raw.parentIndex].subFolders.push(folder);
+    return this.files.map((f) => {
+      let path: string;
+      if (f.directoryId !== null) {
+        const dir = this.dirPath(f.directoryId, byId);
+        path = dir.length > 0 ? `${dir}/${f.name}` : f.name;
       } else {
-        // Root folder
-        rootFolders.push(folder);
+        path = f.name;
       }
-    }
-
-    return rootFolders;
+      return { path, size: f.size };
+    });
   }
 
-  /**
-   * Build full file paths from folder hierarchy
-   * Links files to folders and generates complete path strings
-   * OPTIMIZATION: Cache folder paths to avoid repeated string concatenation
-   * OPTIMIZATION: Pre-size files map for better performance
-   *
-   * @param rawFolders - Raw folder data
-   * @param rawFiles - Raw file data
-   */
-  private buildFilePaths(
-    rawFolders: Array<{
-      nameIndex: number;
-      parentIndex: number;
-      subFolderStartIndex: number;
-      subFolderCount: number;
-      fileStartIndex: number;
-      fileCount: number;
-    }>,
-    rawFiles: Array<{
-      nameIndex: number;
-      versionIndex: number;
-      md5: string;
-      sizeRaw: number;
-      sizeCompressed: number;
-      date: bigint;
-      deployMode: number;
-      folderIndex: number;
-    }>,
-  ): void {
-    // Build path for each folder with caching
-    const folderPaths = new Map<number, string>();
-
-    const buildFolderPath = (folderIndex: number): string => {
-      // Check cache first
-      const cached = folderPaths.get(folderIndex);
-      if (cached !== undefined) {
-        return cached;
-      }
-
-      const raw = rawFolders[folderIndex];
-      const folderName = this.nameTable[raw.nameIndex] || "";
-
-      let path = folderName;
-      if (
-        raw.parentIndex !== 0xffffffff &&
-        raw.parentIndex < rawFolders.length
-      ) {
-        const parentPath = buildFolderPath(raw.parentIndex);
-        path = parentPath ? `${parentPath}/${folderName}` : folderName;
-      }
-
-      folderPaths.set(folderIndex, path);
-      return path;
-    };
-
-    // Build all folder paths upfront
-    for (let i = 0; i < rawFolders.length; i++) {
-      buildFolderPath(i);
-    }
-
-    // Build file paths and populate files map
-    // OPTIMIZATION: Batch process files
-    const fileCount = rawFiles.length;
-    for (let i = 0; i < fileCount; i++) {
-      const rawFile = rawFiles[i];
-      const fileName = this.nameTable[rawFile.nameIndex] || "";
-      const version = this.nameTable[rawFile.versionIndex] || "";
-      const folderPath = folderPaths.get(rawFile.folderIndex) || "";
-
-      const fullPath = folderPath ? `${folderPath}/${fileName}` : fileName;
-
-      const file: ManifestFile = {
-        path: fullPath,
-        version,
-        md5: rawFile.md5,
-        sizeRaw: rawFile.sizeRaw,
-        sizeCompressed: rawFile.sizeCompressed,
-        date: rawFile.date,
-        deployMode: rawFile.deployMode,
-      };
-
-      this.files.set(fullPath, file);
-    }
+  /** Names of the flags (locale/platform tags) active for a file. */
+  fileFlagNames(file: RMANFileEntry): string[] {
+    if (file.flagsMask === null) return [];
+    const mask = file.flagsMask;
+    return this.fileFlags
+      .filter((f) => (mask & (1n << BigInt(f.id))) !== 0n)
+      .map((f) => f.name);
   }
 
-  /**
-   * Convert to JSON representation
-   * Exports manifest header and all file entries with metadata
-   *
-   * @returns JSON object with header and files array
-   */
+  /** Every file whose flag mask includes the flag named `tag`. */
+  filesWithFlag(tag: string): RMANFileEntry[] {
+    const flag = this.fileFlags.find((f) => f.name === tag);
+    if (!flag) return [];
+    const bit = 1n << BigInt(flag.id);
+    return this.files.filter(
+      (f) => f.flagsMask !== null && (f.flagsMask & bit) !== 0n,
+    );
+  }
+
+  /** Index every chunk by id, recording its bundle and running byte offset. */
+  chunkIndex(): Map<bigint, RMANChunkRange> {
+    const index = new Map<bigint, RMANChunkRange>();
+    for (const bundle of this.bundles) {
+      let offset = 0;
+      for (const chunk of bundle.chunks) {
+        if (!index.has(chunk.id)) {
+          index.set(chunk.id, {
+            bundleId: bundle.id,
+            chunkId: chunk.id,
+            offsetInBundle: offset,
+            compressedSize: chunk.compressedSize,
+            uncompressedSize: chunk.uncompressedSize,
+          });
+        }
+        offset += chunk.compressedSize;
+      }
+    }
+    return index;
+  }
+
+  /** Ordered chunk byte-ranges that reconstruct a file. */
+  fileChunks(
+    file: RMANFileEntry,
+    index: Map<bigint, RMANChunkRange> = this.chunkIndex(),
+  ): RMANChunkRange[] {
+    const out: RMANChunkRange[] = [];
+    for (const id of file.chunkIds) {
+      const range = index.get(id);
+      if (range) out.push(range);
+    }
+    return out;
+  }
+
   toJSON(): any {
-    const filesArray: any[] = [];
-
-    // Convert all files to JSON format
-    for (const [path, file] of this.files.entries()) {
-      filesArray.push({
-        path: file.path,
-        version: file.version,
-        md5: file.md5,
-        sizeRaw: file.sizeRaw,
-        sizeCompressed: file.sizeCompressed,
-        date: file.date.toString(), // Convert BigInt to string for JSON
-        deployMode: file.deployMode,
-      });
-    }
-
     return {
-      header: {
-        magic: this.header.magic,
-        majorVersion: this.header.majorVersion,
-        minorVersion: this.header.minorVersion,
-        projectName: this.nameTable[this.header.projectNameIndex] || "",
-        releaseVersion: this.header.releaseVersion,
-      },
-      files: filesArray,
+      version: `${this.version[0]}.${this.version[1]}`,
+      flags: this.flags,
+      manifestId: this.manifestId.toString(16).padStart(16, "0"),
+      bundleCount: this.bundles.length,
+      fileCount: this.files.length,
+      directoryCount: this.directories.length,
+      fileFlags: this.fileFlags,
     };
-  }
-
-  /**
-   * Create ReleaseManifest from JSON data
-   * Reconstructs manifest structure from JSON representation
-   *
-   * @param json - JSON object with header and files
-   * @returns New ReleaseManifest instance
-   */
-  static fromJSON(json: any): ReleaseManifest {
-    const manifest = new ReleaseManifest();
-
-    // Parse header if present
-    if (json.header) {
-      manifest.header = {
-        magic: json.header.magic || "RLSM",
-        majorVersion: json.header.majorVersion || 0,
-        minorVersion: json.header.minorVersion || 0,
-        projectNameIndex: 0, // Not preserved in JSON
-        releaseVersion: json.header.releaseVersion || 0,
-      };
-    }
-
-    // Parse files array if present
-    if (json.files && Array.isArray(json.files)) {
-      for (const fileData of json.files) {
-        const file: ManifestFile = {
-          path: fileData.path || "",
-          version: fileData.version || "",
-          md5: fileData.md5 || "",
-          sizeRaw: fileData.sizeRaw || 0,
-          sizeCompressed: fileData.sizeCompressed || 0,
-          date: BigInt(fileData.date || 0), // Convert string back to BigInt
-          deployMode: fileData.deployMode || 0,
-        };
-        manifest.files.set(file.path, file);
-      }
-    }
-
-    return manifest;
-  }
-
-  /**
-   * Get file by path
-   *
-   * @param path - File path to lookup
-   * @returns ManifestFile or undefined if not found
-   */
-  getFile(path: string): ManifestFile | undefined {
-    return this.files.get(path);
-  }
-
-  /**
-   * Get all files as array
-   *
-   * @returns Array of all manifest files
-   */
-  getAllFiles(): ManifestFile[] {
-    return Array.from(this.files.values());
-  }
-
-  /**
-   * Get files by folder path
-   * Filters files to only those in the specified folder (not recursive)
-   *
-   * @param folderPath - Folder path to filter by (e.g., "DATA/Characters")
-   * @returns Array of files in the specified folder
-   */
-  getFilesByFolder(folderPath: string): ManifestFile[] {
-    const files: ManifestFile[] = [];
-
-    // Extract folder path from each file and compare
-    for (const file of this.files.values()) {
-      const lastSlashIndex = file.path.lastIndexOf("/");
-      const fileFolderPath =
-        lastSlashIndex >= 0 ? file.path.substring(0, lastSlashIndex) : "";
-
-      if (fileFolderPath === folderPath) {
-        files.push(file);
-      }
-    }
-
-    return files;
   }
 }

@@ -1,7 +1,7 @@
 /**
  * Troy format implementation - Human-readable INI text format for particle systems
  * Converts between troybin (INIBIN) and troy (INI text) formats
- * Based on lolpytools and Leischii reference implementations
+ * Legacy particle format; no pyritofile reference exists (see BUGS.md).
  *
  * OPTIMIZATIONS APPLIED:
  * - Buffer pooling for read/write operations to reduce allocations

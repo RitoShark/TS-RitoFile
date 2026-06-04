@@ -67,11 +67,15 @@ export {
 export { INIBIN, InibinEntry, InibinData } from "./formats/inibin";
 export { RST } from "./formats/rst";
 export { PRELOAD, PreloadData } from "./formats/preload";
-export {
-  ReleaseManifest,
-  ManifestHeader,
-  ManifestFile,
-  ManifestFolder,
+export { ReleaseManifest } from "./formats/release-manifest";
+export type {
+  RMANBundle,
+  RMANChunk,
+  RMANChunkRange,
+  RMANDirectory,
+  RMANFileEntry,
+  RMANFileExtra,
+  RMANFlag,
 } from "./formats/release-manifest";
 
 // ============================================================================

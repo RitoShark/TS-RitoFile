@@ -215,7 +215,12 @@ export class WADChunk implements JsonSerializable {
       // Use native zstd-napi for decompression
       this.data = zstd.decompress(raw);
     } else if (this.compressionType === WADCompressionType.ZstdChunked) {
-      // Check for zstd magic number
+      // A ZstdChunked (type 4) chunk is a run of independent zstd frames whose
+      // exact sizes live in the archive's `.subchunktoc` chunk. Without that TOC
+      // we fall back to decoding the leading frame (matching the Python
+      // reference); this is correct for single-subchunk chunks but can truncate
+      // genuinely multi-frame data. Call WADChunk.decompressZstdMultiWithToc()
+      // with the parsed TOC slice to decode such chunks losslessly.
       if (raw.subarray(0, 4).equals(Buffer.from([0x28, 0xb5, 0x2f, 0xfd]))) {
         this.data = zstd.decompress(raw);
       } else {
@@ -227,6 +232,89 @@ export class WADChunk implements JsonSerializable {
     if (this.extension === undefined && this.data) {
       this.extension = guess_extension(this.data);
     }
+  }
+
+  /**
+   * Decode this chunk's raw bytes as a ZstdChunked (type 4) chunk using an
+   * explicit subchunk size table — the lossless path for multi-frame chunks.
+   *
+   * `subchunks` must be this chunk's own run of the archive `.subchunktoc`
+   * (entries `subchunkStart .. subchunkStart + subchunkCount`). Each entry's
+   * compressed size carves the next slice out of `raw`, and its uncompressed
+   * size advances the output; a subchunk whose two sizes are equal is stored
+   * verbatim, otherwise it is decoded as one independent zstd frame.
+   *
+   * Mirrors the reference Rust implementation `decompress_zstd_multi_with_toc`.
+   */
+  static decompressZstdMultiWithToc(
+    raw: Buffer,
+    uncompressedSize: number,
+    subchunks: ReadonlyArray<{ compressedSize: number; uncompressedSize: number }>,
+  ): Buffer {
+    const out = Buffer.allocUnsafe(uncompressedSize);
+    let rawOffset = 0;
+    let outOffset = 0;
+
+    for (const sub of subchunks) {
+      const rawEnd = rawOffset + sub.compressedSize;
+      const outEnd = outOffset + sub.uncompressedSize;
+      if (rawEnd > raw.length) {
+        throw new Error("WAD subchunk compressed range exceeds chunk");
+      }
+      if (outEnd > out.length) {
+        throw new Error("WAD subchunk uncompressed range exceeds chunk");
+      }
+
+      const src = raw.subarray(rawOffset, rawEnd);
+      if (sub.compressedSize === sub.uncompressedSize) {
+        src.copy(out, outOffset);
+      } else {
+        const decoded = zstd.decompress(src);
+        if (decoded.length !== sub.uncompressedSize) {
+          throw new Error(
+            `WAD subchunk decoded to ${decoded.length}, expected ${sub.uncompressedSize}`,
+          );
+        }
+        decoded.copy(out, outOffset);
+      }
+
+      rawOffset = rawEnd;
+      outOffset = outEnd;
+    }
+
+    if (outOffset !== out.length) {
+      throw new Error("WAD subchunk table did not cover the whole chunk");
+    }
+    return out;
+  }
+
+  /**
+   * Parse a decompressed `.subchunktoc` buffer into its 16-byte entries
+   * (compressedSize u32, uncompressedSize u32, checksum u64), as indexed by
+   * ZstdChunked chunks' subchunkStart/subchunkCount.
+   */
+  static parseSubchunkToc(
+    data: Buffer,
+  ): Array<{ compressedSize: number; uncompressedSize: number; checksum: bigint }> {
+    const ENTRY = 16;
+    if (data.length % ENTRY !== 0) {
+      throw new Error(
+        "WAD .subchunktoc length is not a multiple of the 16-byte entry size",
+      );
+    }
+    const toc: Array<{
+      compressedSize: number;
+      uncompressedSize: number;
+      checksum: bigint;
+    }> = [];
+    for (let off = 0; off < data.length; off += ENTRY) {
+      toc.push({
+        compressedSize: data.readUInt32LE(off),
+        uncompressedSize: data.readUInt32LE(off + 4),
+        checksum: data.readBigUInt64LE(off + 8),
+      });
+    }
+    return toc;
   }
 
   /**
@@ -499,10 +587,14 @@ export class WAD implements JsonSerializable {
         chunk.compressedSize = compressedSize;
         chunk.decompressedSize = decompressedSize;
 
-        chunk.compressionType = bs.read_u8(1)[0] & 15;
+        // The type byte packs the subchunk count in the high nibble and the
+        // compression type in the low nibble. Derive the count from the RAW
+        // byte before masking — masking first (the old code) always yields 0.
+        const typeSubchunk = bs.read_u8(1)[0];
+        chunk.compressionType = typeSubchunk & 0x0f;
+        chunk.subchunkCount = typeSubchunk >> 4;
         chunk.duplicated = bs.read_b(1)[0];
         chunk.subchunkStart = bs.read_u16(1)[0];
-        chunk.subchunkCount = chunk.compressionType >> 4;
         chunk.checksum = major >= 2 ? bs.read_u64(1)[0] : 0n;
 
         this.chunks.push(chunk);
@@ -651,11 +743,11 @@ export class WAD implements JsonSerializable {
             chunk.offset = entryBuffer.readUInt32LE(entryOffset + 8);
             chunk.compressedSize = entryBuffer.readUInt32LE(entryOffset + 12);
             chunk.decompressedSize = entryBuffer.readUInt32LE(entryOffset + 16);
-            chunk.compressionType =
-              entryBuffer.readUInt8(entryOffset + 20) & 15;
+            const typeSubchunk = entryBuffer.readUInt8(entryOffset + 20);
+            chunk.compressionType = typeSubchunk & 0x0f;
+            chunk.subchunkCount = typeSubchunk >> 4;
             chunk.duplicated = entryBuffer.readUInt8(entryOffset + 21) !== 0;
             chunk.subchunkStart = entryBuffer.readUInt16LE(entryOffset + 22);
-            chunk.subchunkCount = chunk.compressionType >> 4;
             chunk.checksum =
               major >= 2 ? entryBuffer.readBigUInt64LE(entryOffset + 24) : 0n;
 
@@ -928,6 +1020,11 @@ export class WAD implements JsonSerializable {
         continue;
       }
 
+      // Capture the uncompressed length BEFORE reassigning chunk.data to the
+      // compressed buffer — otherwise decompressedSize ends up equal to the
+      // compressed size and the written entry is corrupt.
+      const uncompressedLength = chunk.data.length;
+
       // Compress the chunk data
       const result = WADChunk.compressChunkData(chunk.data, {
         extension: chunk.extension,
@@ -938,7 +1035,7 @@ export class WAD implements JsonSerializable {
       chunk.data = result.compressed;
       chunk.compressionType = result.type;
       chunk.compressedSize = result.compressed.length;
-      chunk.decompressedSize = chunk.data.length;
+      chunk.decompressedSize = uncompressedLength;
       chunk.checksum = xxh3_64_intdigest(result.compressed.toString("binary"));
     }
   }
@@ -1082,7 +1179,13 @@ export class WAD implements JsonSerializable {
         bs.write_u32(chunk.offset!);
         bs.write_u32(chunk.compressedSize!);
         bs.write_u32(chunk.decompressedSize!);
-        bs.write_u8(chunk.compressionType!);
+        // Re-pack the type byte: subchunk count in the high nibble, compression
+        // type in the low nibble. Writing compressionType alone would drop the
+        // count for ZstdChunked chunks and corrupt the entry.
+        bs.write_u8(
+          (((chunk.subchunkCount ?? 0) & 0x0f) << 4) |
+            (chunk.compressionType! & 0x0f),
+        );
         bs.write_b(chunk.duplicated! ? 1 : 0);
         bs.write_u16(chunk.subchunkStart!);
         bs.write_u64(chunk.checksum!);
@@ -1189,7 +1292,10 @@ export class WAD implements JsonSerializable {
       writer.writeUInt32(chunk.offset!);
       writer.writeUInt32(chunk.compressedSize!);
       writer.writeUInt32(chunk.decompressedSize!);
-      writer.writeUInt8(chunk.compressionType!);
+      writer.writeUInt8(
+        (((chunk.subchunkCount ?? 0) & 0x0f) << 4) |
+          (chunk.compressionType! & 0x0f),
+      );
       writer.writeUInt8(chunk.duplicated! ? 1 : 0);
       writer.writeUInt16(chunk.subchunkStart!);
       writer.writeUInt64(chunk.checksum!);
@@ -1324,8 +1430,14 @@ export class WAD implements JsonSerializable {
       }
     }
 
-    // Sort chunks by hash
-    this.chunks.sort((a, b) => (a.hash || "").localeCompare(b.hash || ""));
+    // Sort chunks by hash using raw codepoint ordering to match Python's
+    // sorted() — localeCompare applies locale-aware collation that can reorder
+    // ASCII (case, underscores) and produce a different chunk order.
+    this.chunks.sort((a, b) => {
+      const ha = a.hash || "";
+      const hb = b.hash || "";
+      return ha < hb ? -1 : ha > hb ? 1 : 0;
+    });
   }
 
   toJSON(): any {

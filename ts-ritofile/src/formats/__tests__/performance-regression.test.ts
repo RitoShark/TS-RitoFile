@@ -401,7 +401,7 @@ describe("Performance Regression Tests", () => {
 
     it("should maintain high cache hit rate", () => {
       // Reset stats
-      binHashCache.clearStats();
+      binHashCache.resetStats();
 
       // Perform operations with repeated hashes
       const testStrings = ["hash1", "hash2", "hash3", "hash4", "hash5"];
@@ -413,7 +413,9 @@ describe("Performance Regression Tests", () => {
       }
 
       const stats = binHashCache.getStats();
-      const hitRate = stats.hits / (stats.hits + stats.misses);
+      const hitRate =
+        stats.nameToHashHits /
+        (stats.nameToHashHits + stats.nameToHashMisses);
 
       // Should have >95% hit rate
       expect(hitRate).toBeGreaterThan(0.95);
@@ -422,21 +424,31 @@ describe("Performance Regression Tests", () => {
 
   describe("Buffer Pool Performance", () => {
     it("should reduce allocations through pooling", () => {
-      // Clear pool
-      globalBufferPool.clear();
-      globalBufferPool.clearStats();
+      // Hit/miss counters are only recorded when stats tracking is enabled
+      // (off by default), so turn it on for this measurement and restore after.
+      const cfg = (globalBufferPool as any).config;
+      const prev = cfg.enableStats;
+      cfg.enableStats = true;
+      try {
+        // Clear pool
+        globalBufferPool.clear();
+        globalBufferPool.clearStats();
 
-      // Perform operations that use buffer pool
-      for (let i = 0; i < 100; i++) {
-        const buffer = globalBufferPool.acquire(4096);
-        globalBufferPool.release(buffer);
+        // Perform operations that use buffer pool
+        for (let i = 0; i < 100; i++) {
+          const buffer = globalBufferPool.acquire(4096);
+          globalBufferPool.release(buffer);
+        }
+
+        const stats = globalBufferPool.getStats();
+
+        // First acquire is a miss; the rest reuse the released buffer, so the
+        // hit rate should be high.
+        const hitRate = stats.hits / (stats.hits + stats.misses);
+        expect(hitRate).toBeGreaterThan(0.9);
+      } finally {
+        cfg.enableStats = prev;
       }
-
-      const stats = globalBufferPool.getStats();
-
-      // After first allocation, should have high hit rate
-      const hitRate = stats.hits / (stats.hits + stats.misses);
-      expect(hitRate).toBeGreaterThan(0.9);
     });
 
     it("should not exceed memory limits", () => {

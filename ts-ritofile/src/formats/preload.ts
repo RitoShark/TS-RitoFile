@@ -1,7 +1,7 @@
 /**
  * PRELOAD format implementation
  * Parser for preload files that specify asset preloading
- * Based on lolpytools preload.py implementation
+ * Legacy text format; no pyritofile reference exists (see BUGS.md).
  *
  * OPTIMIZATIONS APPLIED:
  * - Buffer pooling for read/write operations to reduce allocations

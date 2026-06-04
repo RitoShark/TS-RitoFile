@@ -11,17 +11,14 @@
  * - Enables potential streaming writes in the future
  * - Maintains byte-identical output with existing implementation
  *
- * OPTIMIZATIONS (inspired by LeagueToolkit/C# and wadtools/Rust):
+ * Pre-calculates field/entry sizes so the writer can emit in a single pass
+ * instead of seeking back to patch size headers:
  * - Caching for field and entry sizes to avoid redundant calculations
- * - Fast-path lookup table for primitive types (O(1) instead of switch statements)
+ * - Fast-path lookup table for primitive types (O(1) instead of switch)
  * - Batch size calculation for arrays of primitive types
- * - Separate content size calculation for cleaner code organization
- * - Pre-calculation methods to warm up caches before writing
  *
- * Reference Implementation Analysis:
- * - LeagueToolkit (C#): Uses GetSize() and GetContentSize() pattern with recursive calculation
- * - wadtools (Rust): Pre-calculates all sizes before writing to enable single-pass writes
- * - Both avoid seeking by knowing sizes upfront
+ * NOTE: this is a second source of truth for serialized sizes and must stay in
+ * lock-step with the writer in bin.ts (see the Empty-type fix in BUGS.md).
  */
 
 import { BINType, BINField, BINEntry } from "./bin";
@@ -46,7 +43,7 @@ export class BINSizeCalculator {
   // This provides O(1) lookup instead of switch statements, inspired by LeagueToolkit's approach
   // Using numeric literals to avoid circular dependency issues with BINType enum
   private static readonly PRIMITIVE_SIZES: Readonly<Record<number, number>> = {
-    0: 2, // Empty (3 u16 values)
+    0: 6, // Empty: 3 u16 values (matches read_u16(3)/write_u16(...) = 6 bytes)
     1: 1, // Bool
     2: 1, // I8
     3: 1, // U8

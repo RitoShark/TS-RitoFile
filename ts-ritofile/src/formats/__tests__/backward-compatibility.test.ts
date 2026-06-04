@@ -102,7 +102,7 @@ describe("Backward Compatibility", () => {
 
       // Test read from buffer
       const bin2 = new tsRitofile.BIN();
-      bin2.read(undefined, buffer);
+      bin2.read(undefined, buffer as Buffer);
       expect(bin2.entries.length).toBe(bin.entries.length);
     });
 
@@ -191,8 +191,8 @@ describe("Backward Compatibility", () => {
       // Test stats
       const stats = binHashCache.getStats();
       expect(stats).toBeDefined();
-      expect(typeof stats.hits).toBe("number");
-      expect(typeof stats.misses).toBe("number");
+      expect(typeof stats.nameToHashHits).toBe("number");
+      expect(typeof stats.nameToHashMisses).toBe("number");
     });
 
     it("should support warm cache functionality", () => {

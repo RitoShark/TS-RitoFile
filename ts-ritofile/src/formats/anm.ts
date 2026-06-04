@@ -517,7 +517,7 @@ export class ANM {
   }
 
   private stream(
-    path: string,
+    path: string | undefined,
     mode: string,
     raw?: boolean | Buffer,
   ): BinStream {
@@ -529,6 +529,9 @@ export class ANM {
       }
     }
     if (mode === "rb") {
+      if (!path) {
+        throw new Error("Either path or raw buffer must be provided");
+      }
       return BinStream.fromBuffer(fs.readFileSync(path), false);
     } else {
       return BinStream.create(); // Writable stream for file write
@@ -961,7 +964,7 @@ export class ANM {
    * Write ANM file to path or return buffer
    * OPTIMIZED: Pre-calculates all offsets, uses buffer pooling for batch writes
    */
-  write(path: string, raw?: boolean | Buffer): Buffer | null {
+  write(path?: string, raw?: boolean | Buffer): Buffer | null {
     const bs = this.stream(path, "wb", raw);
 
     this.duration = Math.floor(this.duration);
@@ -1057,6 +1060,9 @@ export class ANM {
     if (raw) {
       return bs.raw();
     } else {
+      if (!path) {
+        throw new Error("Either a path or raw=true must be provided to write()");
+      }
       fs.writeFileSync(path, bs.raw());
       return null;
     }

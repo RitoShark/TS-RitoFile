@@ -1,7 +1,7 @@
 {
   "name": "ts-ritofile",
   "version": "2.0.0-beta.1",
-  "description": "High-performance TypeScript library for reading and writing League of Legends game file formats",
+  "description": "Experimental TypeScript library for reading and writing League of Legends game file formats (port of pyritofile)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -18,15 +18,7 @@
     "test:validation": "jest --testPathPattern=byte-identical-validation",
     "test:compatibility": "jest --testPathPattern=backward-compatibility",
     "lint": "eslint src/**/*.ts",
-    "format": "prettier --write src/**/*.ts",
-    "benchmark": "npm run build && node benchmarks/index.js",
-    "benchmark:bin": "npm run build && node benchmarks/benchmark-bin.js",
-    "benchmark:wad": "npm run build && node benchmarks/benchmark-wad.js",
-    "benchmark:hash": "npm run build && node benchmarks/benchmark-hash.js",
-    "benchmark:memory": "npm run build && node --expose-gc benchmarks/benchmark-memory.js",
-    "benchmark:all": "npm run build && node benchmarks/benchmark-runner.js",
-    "benchmark:baseline": "npm run build && node benchmarks/benchmark-runner.js --save-baseline",
-    "ci:performance": "npm run build && ts-node scripts/ci-performance-check.ts"
+    "format": "prettier --write src/**/*.ts"
   },
   "keywords": [
     "league-of-legends",
